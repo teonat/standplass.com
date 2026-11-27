@@ -241,12 +241,26 @@ var StandplassResultfileModal = (function () {
         });
     }
 
-    function renderDetailBody(detail) {
+    // The dead-end guard: a parsed file whose sections all came out
+    // empty still offers the source PDF — the same link the
+    // unparseable fallback shows — so "no rows" never means "no way
+    // to check". No comp (or no resultFileUrl), no link.
+    function pdfLinkHtml(comp) {
+        var url = comp && comp.resultFileUrl;
+        return url
+            ? '<p class="resultfile-fallback"><a href="' + esc(url)
+                + '" target="_blank" rel="noopener">Åpne resultat-PDF-en</a></p>'
+            : '';
+    }
+
+    function renderDetailBody(detail, comp) {
         var parts = ovelseSections(detail);
         if (!parts.sections.length) {
-            return '<p class="ranking-status-msg">Ingen øvelser funnet i resultatfilen.</p>';
+            return '<p class="ranking-status-msg">Ingen øvelser funnet i resultatfilen.</p>'
+                + pdfLinkHtml(comp);
         }
         var out = [];
+        var sawTable = false;
         parts.sections.forEach(function (s, i) {
             out.push('<p class="comp-modal-section-title">' + esc(s.navn) + '</p>');
             var spec = sectionTableSpec(s, s.isLag ? lagColumnsFor(s) : PERSON_COLUMNS);
@@ -257,21 +271,18 @@ var StandplassResultfileModal = (function () {
                 out.push('<p class="ranking-status-msg">Ingen rader tolket i denne øvelsen.</p>');
                 return;
             }
+            sawTable = true;
             out.push('<div class="resultfile-table-wrap">'
                 + StandplassDataTable.renderTable('resultfile-' + i, spec,
                     { hidden: {}, runtimeHidden: [], widthTier: null })
                 + '</div>');
         });
-        return out.join('');
+        return out.join('') + (sawTable ? '' : pdfLinkHtml(comp));
     }
 
     function renderFallback(comp) {
-        var url = comp && comp.resultFileUrl;
         return '<p class="ranking-status-msg">Resultatfilen for dette stevnet kunne ikke tolkes automatisk.</p>'
-            + (url
-                ? '<p class="resultfile-fallback"><a href="' + esc(url)
-                    + '" target="_blank" rel="noopener">Åpne resultat-PDF-en</a></p>'
-                : '');
+            + pdfLinkHtml(comp);
     }
 
     // The open() body decision, pure: a quarantined or missing detail
@@ -282,7 +293,7 @@ var StandplassResultfileModal = (function () {
         if (!detail || detail.generator === 'quarantined') {
             return renderFallback(comp);
         }
-        return renderDetailBody(detail);
+        return renderDetailBody(detail, comp);
     }
 
     // The year bundle's URL: the host's configured base, or a
@@ -397,7 +408,8 @@ var StandplassResultfileModal = (function () {
         maxFeltLine: maxFeltLine,
         renderFallback: renderFallback,
         renderFor: renderFor,
-        renderDetailBody: renderDetailBody
+        renderDetailBody: renderDetailBody,
+        pdfLinkHtml: pdfLinkHtml
     };
 })();
 

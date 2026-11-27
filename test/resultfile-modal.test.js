@@ -221,6 +221,28 @@ assert.ok(body.indexOf('<tr class="dt-group-row"><th scope="colgroup" colspan="5
     'a memberless lag table drops the Medlemmer column (colspan 5)');
 assert.ok(body.indexOf('Ingen rader tolket') !== -1,
     'an øvelse whose rows never attached shows the honest empty message');
+assert.ok(body.indexOf('resultfile-fallback') === -1,
+    'a detail with rows in ≥1 øvelse gets no fallback link');
+
+var emptyDetail = { generator: 'datotid', ovelser: [
+    { navn: 'Fin', classes: [{ klasse: 'Å', rows: [] }] },
+    { navn: 'Grov', classes: [{ klasse: 'Å', rows: [] }] }
+] };
+var guardBody = RFM.renderDetailBody(emptyDetail, comp);
+assert.ok(guardBody.indexOf('Ingen rader tolket i denne øvelsen.') !== -1,
+    'the per-øvelse honest messages stay');
+assert.ok(guardBody.indexOf('resultfile-fallback') !== -1,
+    'an all-empty detail appends the PDF link block');
+assert.ok(guardBody.indexOf('https://example.test/r.pdf') !== -1,
+    'the link targets the comp result file');
+var noOvBody = RFM.renderDetailBody({ ovelser: [] }, comp);
+assert.ok(noOvBody.indexOf('Ingen øvelser funnet i resultatfilen.') !== -1
+    && noOvBody.indexOf('resultfile-fallback') !== -1,
+    'a zero-øvelse detail keeps its message and gains the link');
+assert.ok(RFM.renderDetailBody(emptyDetail).indexOf('<a ') === -1,
+    'no comp means messages only, no anchor');
+assert.ok(RFM.renderFor(emptyDetail, comp).indexOf('https://example.test/r.pdf') !== -1,
+    'renderFor routes the comp so open() shows the link');
 
 // ── status rows (DNS/DNF/DSQ) show and are marked as such ─────────────
 // Owner ruling 2026-11-23: status entries render — with a muted badge
