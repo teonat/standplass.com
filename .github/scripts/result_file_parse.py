@@ -2518,6 +2518,374 @@ _MEGA_END = re.compile(r'^(\d+s) (\d+) (\d+) (\d+) (\d+)- (\d+)x$')
 _MEGA_END_FUSED = re.compile(r'^(\d+s) (\d+) (\d+) (\d+) (\d+)-(\d+)x$')
 
 
+_CHAMP_IX = re.compile(r'(\d+)x')
+# class codes the rows print after the club: 'Å', 'Jr', 'A', 'V55',
+# 'SH1', 'JK' — caps with optional digits, or a two-letter Xx form
+_CHAMP_CLASSCODE = re.compile(r'[A-ZÅØÆ]{1,3}\d{0,2}|[A-ZÅØÆ][a-zåøæ]')
+
+
+def _champ_discipline(lines):
+    """The discipline word for finale øvelse navns: the word after
+    'med premiering' on the 2021 title lines, else the first word of
+    the first comma-carrying title line."""
+    for line in lines[:6]:
+        if line:
+            match = re.match(r'^Resultatliste\w* med premiering (\S+)', line)
+            if match:
+                return match.group(1)
+    for line in lines[:6]:
+        if line and ',' in line:
+            return line.split(',')[0].split()[0]
+    return 'Finale'
+
+
+def _champ_klasse_split(body):
+    """'Klasse <klasse> <navn>' tokens → (klasse, navn).
+
+    The navn starts at the first '25m'-style distance token when one
+    is present (the class codes can be multi-token: 'SH1 P3');
+    otherwise the first token is the klasse. A leading '25m ' is
+    dropped from the navn — the plain-NO comps name the discipline
+    without the distance prefix."""
+    cut = next((i for i, t in enumerate(body)
+                if re.fullmatch(r'\d+m', t)), None)
+    if cut is not None and cut >= 1:
+        klasse = ' '.join(body[:cut])
+        navn = ' '.join(body[cut:])
+    else:
+        klasse = body[0]
+        navn = ' '.join(body[1:])
+    return klasse, re.sub(r'^\d+m ', '', navn)
+
+
+def _champ_row(line, surname_first, check_sum=True):
+    """One '<pos> <name/club region> [class letter] [delsum]
+    <series…> <sum> [Kr premie] [<n>x ix]' table row.
+
+    Returns (row, class_letter_or_None); the letter is the short
+    non-club token the finale layouts print after the club ('… Bærum
+    Pk Å 2 4 …'). The delsum (Grovpistol-style part totals, always
+    >100 while series values stay ≤100) rides before the series.
+    Rows whose series do not sum to the printed total drop — except
+    in finale tables, where handicap scoring can beat the series sum
+    (check_sum=False)."""
+    match = re.match(r'^(\d+) (.+)$', line)
+    if not match:
+        return None, None
+    tokens = match.group(2).split()
+    if not tokens:
+        return None, None
+    ix = premie = None
+    while tokens:
+        last = tokens[-1]
+        if ix is None and _CHAMP_IX.fullmatch(last):
+            ix = int(last[:-1])
+            tokens.pop()
+            continue
+        if (premie is None and last.isdigit() and len(tokens) >= 2
+                and tokens[-2] == 'Kr'):
+            premie = int(last)
+            tokens.pop()
+            tokens.pop()
+            continue
+        break
+    end = len(tokens)
+    while end > 0 and tokens[end - 1].isdigit():
+        end -= 1
+    region = tokens[:end]
+    numerics = tokens[end:]
+    if not region or not numerics:
+        return None, None
+    letter = None
+    if (_CHAMP_CLASSCODE.fullmatch(region[-1])
+            and not _looks_like_club([region[-1]])):
+        letter = region[-1]
+        region = region[:-1]
+        if not region:
+            return None, None
+    total = int(numerics[-1])
+    head = [int(t) for t in numerics[:-1]]
+    delsum = None
+    if head and head[0] > 100 and all(v <= 100 for v in head[1:]):
+        delsum = head[0]
+        head = head[1:]
+    if check_sum:
+        if delsum is None:
+            if sum(head) != total:
+                return None, None
+        elif delsum + sum(head) != total:
+            return None, None
+    row = {'pos': int(match.group(1))}
+    if surname_first:
+        surname = region[0].capitalize()
+        given, club = _split_name_club(region[1:])
+        if not given:
+            return None, None
+        row['name'] = f'{given} {surname}'
+    else:
+        name, club = _split_name_club(region)
+        if not name:
+            return None, None
+        row['name'] = name
+    if club:
+        row['club'] = club
+    row['series'] = [[v, None] for v in head]
+    row['sum'] = total
+    if delsum is not None:
+        row['delsum'] = delsum
+    if ix is not None:
+        row['ix'] = ix
+    if premie is not None:
+        row['premie'] = premie
+    return row, letter
+
+
+def _champ_stnr_row(line):
+    """One championship 'FINALE' St.nr table row: '<Nr> <St.nr>
+    <SURNAME> <given…> <club> <series…> <sum>' — the St.nr export
+    always prints surname-first (caps). Series counts are ragged: a
+    duel can end early."""
+    match = re.match(r'^(\d+) (\d+) (.+)$', line)
+    if not match:
+        return None
+    tokens = match.group(3).split()
+    if not tokens:
+        return None
+    end = len(tokens)
+    while end > 0 and tokens[end - 1].isdigit():
+        end -= 1
+    region = tokens[:end]
+    numerics = tokens[end:]
+    if not region or not numerics:
+        return None
+    total = int(numerics[-1])
+    series = [int(t) for t in numerics[:-1]]
+    if sum(series) != total:
+        return None
+    surname = region[0].capitalize()
+    given, club = _split_name_club(region[1:])
+    if not given:
+        return None
+    row = {'pos': int(match.group(1)), 'name': f'{given} {surname}'}
+    if club:
+        row['club'] = club
+    row['series'] = [[v, None] for v in series]
+    row['sum'] = total
+    return row
+
+
+def _champ_summary_row(line):
+    """One 'Sluttstilling' row: '<pos>. <name>, <club> [Medal]'."""
+    match = re.match(r'^(\d+)\. (.+?), (.+)$', line)
+    if not match:
+        return None
+    club_tokens = match.group(3).split()
+    medal = None
+    if club_tokens and club_tokens[-1] in _MEDALS:
+        medal = club_tokens.pop()
+    name = match.group(2).strip()
+    if not name or not club_tokens:
+        return None
+    row = {'pos': int(match.group(1)), 'name': name,
+           'club': ' '.join(club_tokens)}
+    if medal:
+        row['medal'] = medal
+    return row
+
+
+def _champ_fragment(line):
+    """A wordy non-row line: candidate half of a name or club that
+    the premiering layouts wrap around the row line."""
+    if not line or line.startswith('Klasse '):
+        return False
+    if ('MLRes' in line or 'megalink.no' in line.lower()
+            or line.startswith(('www.', 'Side ', 'Forkortelser'))
+            or re.fullmatch(r'[\d\s.:,+\-–—]+', line)):
+        return False
+    return any(ch.isalpha() for ch in line)
+
+
+def parse_megalink_champ(text):
+    """Parse the megalink championship layouts.
+
+    Two layouts share this family: the 2021 premiering exports
+    ('Resultatliste(r) med premiering …' — finale sections 'Resultater
+    fra Finale(r) …' plus 'Klasse …' qualification sections with Kr
+    premie and wrapped names) and the 2022 Løvenskiold exports
+    ('Klasse …' sections with surname-first rows and a Grovpistol
+    delsum, finale machinery headed by 'Sluttstilling'/'FINALE').
+    St.nr resultater sections, Eliminasjon/Medal match duel tables
+    and LAGSKYTING are other grammars and are skipped. Finale tables
+    become their own øvelser; a qualification øvelse whose podiums a
+    finale covers is suppressed through the medal: False sentinel so
+    each NM victory yields exactly one podium. Raises
+    UnsupportedFormatError when no section parses.
+    """
+    detail = {'generator': 'megalink-premiering'}
+    lines = [l.strip() for l in text.split('\n')]
+    # the St.nr export convention prints surname-first; the 2021/2026
+    # hand-rolled exports print given-first
+    surname_first = 'St.nr' in text
+    discipline = _champ_discipline(lines)
+
+    ovelser = []
+    by_key = {}
+
+    def ovelse_for(navn, kind, klasse):
+        entry = by_key.get((navn, kind))
+        if entry is None:
+            entry = {'navn': navn, 'classes': []}
+            by_key[(navn, kind)] = entry
+            ovelser.append(entry)
+        for c in entry['classes']:
+            if c['klasse'] == klasse:
+                return c
+        c = {'klasse': klasse, 'rows': []}
+        entry['classes'].append(c)
+        return c
+
+    def line_is_row(candidate, state):
+        if state == 'summary':
+            return _champ_summary_row(candidate) is not None
+        if state == 'stnr_finale':
+            return _champ_stnr_row(candidate) is not None
+        if state in ('normal', 'finale'):
+            return _champ_row(candidate, surname_first)[0] is not None
+        return False
+
+    state = 'normal'
+    finale_klasse = None
+    current = None
+    pending_wrap = None
+    for idx, line in enumerate(lines):
+        if not line:
+            continue
+        # --- section markers (each resets the wrap buffer) ---
+        if line.startswith('Resultater fra Finale'):
+            state = 'finale'
+            finale_klasse = None
+            current = None
+            pending_wrap = None
+            continue
+        if (line.startswith('Resultater fra ')
+                or line in ('RESULTATER', 'ENDELIGE RESULTATER')):
+            state = 'normal'
+            current = None
+            pending_wrap = None
+            continue
+        if line.startswith('Sluttstilling'):
+            klasse = 'K'
+            for back in range(idx - 1, max(-1, idx - 4), -1):
+                low = lines[back].lower()
+                if 'kvinner' in low:
+                    klasse = 'JK' if 'junior' in low else 'K'
+                    break
+            state = 'summary'
+            current = ovelse_for(discipline, 'finale', klasse)
+            pending_wrap = None
+            continue
+        if line == 'FINALE':
+            klasse = None
+            back = idx - 1
+            while back >= 0 and not lines[back]:
+                back -= 1
+            if back >= 0:
+                prev = lines[back].split()
+                if len(prev) > 1 and re.fullmatch(r'[A-Z0-9]{1,3}',
+                                                   prev[-1]):
+                    klasse = prev[-1]
+            if klasse:
+                state = 'stnr_finale'
+                current = ovelse_for(discipline, 'finale', klasse)
+            else:
+                state = 'skip'
+                current = None
+            pending_wrap = None
+            continue
+        if (line.startswith('Eliminasjon ')
+                or line.startswith('Medal match')
+                or 'LAGSKYTING' in line
+                or line.startswith('Nr Plassering')):
+            state = 'skip'
+            current = None
+            pending_wrap = None
+            continue
+        if line.startswith('Nr St.nr'):
+            if state != 'stnr_finale':
+                state = 'skip'
+                current = None
+            pending_wrap = None
+            continue
+        if line.startswith('Klasse '):
+            body = re.sub(r':\s*$', '', line[len('Klasse '):]).split()
+            if state == 'finale' and body:
+                finale_klasse = body[0]
+            elif body:
+                klasse, navn = _champ_klasse_split(body)
+                state = 'normal'
+                current = ovelse_for(navn, 'kval', klasse)
+            pending_wrap = None
+            continue
+        # --- rows by state ---
+        parsed = None
+        sink = None
+        if state == 'summary':
+            parsed = _champ_summary_row(line)
+            sink = current
+        elif state == 'stnr_finale':
+            parsed = _champ_stnr_row(line)
+            sink = current
+        elif state in ('normal', 'finale'):
+            parsed, letter = _champ_row(
+                line, surname_first, check_sum=state != 'finale')
+            if parsed is not None:
+                if state == 'finale':
+                    klasse = letter or finale_klasse
+                    if klasse:
+                        sink = ovelse_for(discipline, 'finale', klasse)
+                    else:
+                        parsed = None
+                else:
+                    sink = current
+        if parsed is not None and sink is not None:
+            nxt = lines[idx + 1] if idx + 1 < len(lines) else ''
+            if (pending_wrap is not None and _champ_fragment(nxt)
+                    and not line_is_row(nxt, state)):
+                _apply_wrap(parsed, pending_wrap, nxt)
+            pending_wrap = None
+            sink['rows'].append(parsed)
+        elif (current is not None or state == 'finale') \
+                and _champ_fragment(line):
+            pending_wrap = line
+        elif not _champ_fragment(line):
+            pending_wrap = None
+
+    # one podium per NM victory: suppress qualification podiums the
+    # finales cover (same discipline and class, or the whole foreign
+    # discipline when finale øvelser exist under another navn) — a
+    # comp without any finale øvelse keeps every pos podium
+    finale_keys = {(navn, c['klasse'])
+                   for (navn, kind), entry in by_key.items()
+                   if kind == 'finale' for c in entry['classes']}
+    finale_navns = {navn for (navn, kind) in by_key if kind == 'finale'}
+    for (navn, kind), entry in by_key.items():
+        if kind != 'kval':
+            continue
+        foreign = bool(finale_navns) and navn not in finale_navns
+        for c in entry['classes']:
+            if not (foreign or (navn, c['klasse']) in finale_keys):
+                continue
+            for row in c['rows']:
+                if row.get('pos') in (1, 2, 3):
+                    row['medal'] = False
+
+    detail['ovelser'] = ovelser
+    if not ovelser:
+        raise UnsupportedFormatError(
+            'megalink shape without any parseable championship section')
+    return detail
+
+
 def parse_megalink(text):
     """Parse the Megalink RESULTATER shape ('MLRes - www.megalink.no').
 
@@ -2525,15 +2893,11 @@ def parse_megalink(text):
     start number, SURNAME-first name, club, class and the first timed
     series group ('10s v1 v2 subtotal'); the last carries the total
     ('552- 8x' — total, tiebreak dash, inner count; a two-digit count
-    fuses with the dash, '557-11x'). The championship
-    'Resultatliste med premiering' shape is a different grammar and
-    raises, so it quarantines with an explicit reason.
+    fuses with the dash, '557-11x'). The championship premiering
+    layouts route to parse_megalink_champ.
     """
     if 'INDIVIDUELL' not in text:
-        raise UnsupportedFormatError(
-            'megalink shape without an INDIVIDUELL resultater table '
-            '(championship premiering shape not supported)'
-        )
+        return parse_megalink_champ(text)
     detail = {'generator': 'megalink'}
     classes = {}
     current = None

@@ -3361,9 +3361,13 @@ class ParseMegalinkFused(unittest.TestCase):
 
 
 class ParseMegalinkNmShape(unittest.TestCase):
-    def test_championship_shape_raises_unsupported(self):
+    def test_text_without_any_known_shape_still_raises(self):
+        # a megalink footer with neither an INDIVIDUELL resultater
+        # table nor any championship section still quarantines with
+        # an explicit reason
         with self.assertRaises(UnsupportedFormatError):
-            parse_megalink(fixture_text('megalink-nm.pdf'))
+            parse_megalink('MLRes - www.megalink.no\n'
+                           'Nothing here resembles a result table.')
 
 
 class ParseMegalinkDispatch(unittest.TestCase):
@@ -3374,10 +3378,224 @@ class ParseMegalinkDispatch(unittest.TestCase):
         self.assertEqual(detail['generator'], 'megalink')
         self.assertTrue(detail['ovelser'])
 
-    def test_parse_result_quarantines_nm_shape(self):
+    def test_parse_result_routes_premiering(self):
         with pdfplumber.open(os.path.join(FIXTURES, 'megalink-nm.pdf')) as pdf:
-            with self.assertRaises(UnsupportedFormatError):
-                parse_result(pdf)
+            detail = parse_result(pdf)
+        self.assertEqual(detail['generator'], 'megalink-premiering')
+        self.assertTrue(detail['ovelser'])
+
+
+class ParseMegalinkPremieringSilhuett(unittest.TestCase):
+    """megalink-premiering family, silhuett NM 2021: the finale
+    sections ('Resultater fra Finaler og Norgesmester …') become a
+    'Silhuett' øvelse ranked by pos, the Rapid Fire Pistol
+    qualification carries Kr premie and ix counts, long names wrap in
+    three-line sandwiches, and the foreign-discipline qualification
+    podiums are suppressed via the medal: False sentinel.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_megalink(
+            fixture_text('megalink-premiering-silhuett.pdf'))
+
+    def test_generator_and_ovelser(self):
+        self.assertEqual(self.detail['generator'], 'megalink-premiering')
+        self.assertEqual([o['navn'] for o in self.detail['ovelser']],
+                         ['Silhuett', 'Rapid Fire Pistol'])
+
+    def test_finale_aapen_rows(self):
+        rows = find_class(self.detail, 'Silhuett', 'Å')['rows']
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows[0],
+                         {'pos': 1, 'name': 'Lasse Hovd', 'club': 'Bærum Pk',
+                          'series': [[2, None], [4, None], [3, None], [1, None],
+                                     [3, None], [1, None], [3, None], [3, None]],
+                          'sum': 20})
+
+    def test_finale_jr_rows_and_wrapped_name(self):
+        rows = find_class(self.detail, 'Silhuett', 'Jr')['rows']
+        self.assertEqual(rows[0]['name'], 'Even Lien Akre')
+        self.assertEqual(rows[0]['club'], 'Hafrsfjord Pk')
+        self.assertEqual(rows[0]['sum'], 12)
+        # 'Ane Bjørkås' / '2 Sola Pk Jr 0 1 5 1 1 0 1 0 9' / 'Torgersen'
+        torgersen = find_row(self.detail, 'Silhuett', 'Jr',
+                             'Ane Bjørkås Torgersen')
+        self.assertEqual(torgersen['pos'], 2)
+        self.assertEqual(torgersen['club'], 'Sola Pk')
+        self.assertEqual(torgersen['sum'], 9)
+
+    def test_qualification_rows_with_premie_and_ix(self):
+        row = find_row(self.detail, 'Rapid Fire Pistol', 'Å', 'Pål Hembre')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Bærum Pk')
+        self.assertEqual(row['series'],
+                         [[97, None], [96, None], [91, None], [98, None],
+                          [95, None], [90, None]])
+        self.assertEqual(row['sum'], 567)
+        self.assertEqual(row['premie'], 957)
+        self.assertEqual(row['ix'], 18)
+
+    def test_foreign_discipline_qualification_podiums_suppressed(self):
+        for klasse in ('Å', 'Jr', 'V73', 'V65', 'V55'):
+            rows = find_class(self.detail, 'Rapid Fire Pistol',
+                              klasse)['rows']
+            for row in rows[:3]:
+                self.assertIs(row.get('medal'), False,
+                              f'{klasse} pos {row.get("pos")}')
+            if len(rows) > 3:
+                self.assertNotIn('medal', rows[3])
+
+    def test_person_ids_attach(self):
+        from result_file_matching import attach_person_ids
+        year = json.load(open(os.path.join(
+            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            'bane', '2021.json')))
+        comp = next(c for c in year['competitions']
+                    if c['id'].startswith('7015d505'))
+        detail = parse_megalink(
+            fixture_text('megalink-premiering-silhuett.pdf'))
+        attach_person_ids(detail, comp['results'])
+        finale = detail['ovelser'][0]
+        matched = [r for cl in finale['classes'] for r in cl['rows']
+                   if r.get('personId')]
+        self.assertGreaterEqual(len(matched), 8)
+        # the given-first 2021 rows must match too
+        hembre = find_row(detail, 'Rapid Fire Pistol', 'Å', 'Pål Hembre')
+        self.assertTrue(hembre.get('personId'))
+
+
+class ParseMegalinkPremieringFinpistol2021(unittest.TestCase):
+    """megalink-premiering family, Finpistol NM 2021 (the former
+    quarantine specimen): the Kvinner finale ('Klasse K Finaleserie')
+    becomes a 'Finpistol' øvelse, the 25m Finpistol qualification
+    follows, the finale's class is podium-suppressed in the
+    qualification, and the M class keeps its pos podium.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_megalink(fixture_text('megalink-nm.pdf'))
+
+    def test_ovelser(self):
+        self.assertEqual([o['navn'] for o in self.detail['ovelser']],
+                         ['Finpistol', 'Finpistol'])
+        finale, kval = self.detail['ovelser']
+        self.assertEqual([c['klasse'] for c in finale['classes']], ['K'])
+        self.assertEqual(
+            [c['klasse'] for c in kval['classes']],
+            ['K', 'M', 'Jk', 'Jm', 'U', 'P3', 'V55', 'V65', 'V73'])
+
+    def test_finale_rows(self):
+        rows = find_class(self.detail, 'Finpistol', 'K')['rows']
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(rows[0],
+                         {'pos': 1, 'name': 'Mona Gjelstad',
+                          'club': 'Farris Sportskyttere',
+                          'series': [[4, None], [2, None], [2, None], [3, None],
+                                     [2, None], [2, None], [1, None], [1, None],
+                                     [4, None], [3, None]],
+                          'sum': 24})
+
+    def test_qualification_m_keeps_pos_podium(self):
+        row = find_row(self.detail, 'Finpistol', 'M', 'Pål Hembre')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Bærum Pk')
+        self.assertEqual(row['sum'], 581)
+        self.assertEqual(row['premie'], 1303)
+        self.assertEqual(row['ix'], 15)
+        self.assertNotIn('medal', row)
+
+    def test_qualification_k_podium_suppressed(self):
+        kval = self.detail['ovelser'][1]
+        rows = next(c for c in kval['classes']
+                    if c['klasse'] == 'K')['rows']
+        for row in rows[:3]:
+            self.assertIs(row.get('medal'), False)
+        # 'Gunn Heidi Sønsterud' / '2 Numedal SSK 95 97 92 94 95 92
+        # 565 Kr 660 12x' / 'Haugen' — wrap plus suppression
+        haugen = next(r for r in rows
+                      if r['name'] == 'Gunn Heidi Sønsterud Haugen')
+        self.assertEqual(haugen['club'], 'Numedal SSK')
+        self.assertEqual(haugen['sum'], 565)
+        self.assertEqual(haugen['premie'], 660)
+        self.assertEqual(haugen['ix'], 12)
+        self.assertIs(haugen.get('medal'), False)
+
+
+class ParseMegalinkPremieringNm2022(unittest.TestCase):
+    """megalink-premiering family, Finpistol NM 2022 (pages trimmed
+    from the cached comp): surname-first rows flip to given-first, the
+    Grovpistol-style delsum rides before the series, the Sluttstilling
+    prints the medals, the JK finale comes from a St.nr table, and the
+    St.nr resultater and LAGSKYTING sections yield nothing.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_megalink(
+            fixture_text('megalink-premiering-nm-2022.pdf'))
+
+    def test_ovelser(self):
+        finale, kval = self.detail['ovelser']
+        self.assertEqual(finale['navn'], 'Finpistol')
+        self.assertEqual([c['klasse'] for c in finale['classes']], ['K', 'JK'])
+        self.assertEqual(kval['navn'], 'Finpistol')
+        self.assertEqual([c['klasse'] for c in kval['classes']], ['M'])
+
+    def test_sluttstilling_medals(self):
+        rows = find_class(self.detail, 'Finpistol', 'K')['rows']
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(rows[0],
+                         {'pos': 1, 'name': 'Mariell Olsen Vestnes',
+                          'club': 'Finnsnes PK', 'medal': 'Gull'})
+        self.assertEqual(rows[1]['medal'], 'Sølv')
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        self.assertNotIn('medal', rows[4])
+
+    def test_jk_finale_rows(self):
+        rows = find_class(self.detail, 'Finpistol', 'JK')['rows']
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0],
+                         {'pos': 1, 'name': 'Tiril Fredrikke Schüller',
+                          'club': 'Porsgrunn Pk',
+                          'series': [[3, None], [0, None], [0, None], [1, None],
+                                     [4, None], [1, None], [2, None], [1, None]],
+                          'sum': 12})
+        # the last finalist's duel ended early — ragged series count
+        self.assertEqual(rows[3]['name'], 'Malin Vik')
+        self.assertEqual(rows[3]['club'], 'Ørland Pk')
+        self.assertEqual(rows[3]['series'],
+                         [[0, None], [1, None], [1, None], [1, None]])
+        self.assertEqual(rows[3]['sum'], 3)
+
+    def test_klasse_m_surname_flip_and_delsum(self):
+        rows = find_class(self.detail, 'Finpistol', 'M')['rows']
+        self.assertEqual(len(rows), 42)
+        self.assertEqual(rows[0],
+                         {'pos': 1, 'name': 'Ole-Harald Aas',
+                          'club': 'Bærum Pk', 'delsum': 290,
+                          'series': [[97, None], [97, None], [97, None]],
+                          'sum': 581, 'ix': 21})
+        # a row with no series at all: delsum equals the total
+        self.assertEqual(rows[41],
+                         {'pos': 42, 'name': 'Knut Inge Kjesbu',
+                          'club': 'Verdal SSL', 'delsum': 250,
+                          'series': [], 'sum': 250, 'ix': 2})
+
+    def test_person_ids_attach_after_surname_flip(self):
+        from result_file_matching import attach_person_ids
+        year = json.load(open(os.path.join(
+            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            'bane', '2022.json')))
+        comp = next(c for c in year['competitions']
+                    if c['id'].startswith('3286d147'))
+        detail = parse_megalink(
+            fixture_text('megalink-premiering-nm-2022.pdf'))
+        attach_person_ids(detail, comp['results'])
+        rows = find_class(detail, 'Finpistol', 'M')['rows']
+        matched = [r for r in rows if r.get('personId')]
+        self.assertGreaterEqual(len(matched), 30)
 
 
 class ParseInrxCommaClub(unittest.TestCase):
