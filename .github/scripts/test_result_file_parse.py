@@ -10,6 +10,7 @@ import unittest
 
 import pdfplumber
 
+from mestere_index import _classify
 from result_file_parse import (
     PARSER_VERSION,
     UnsupportedFormatError,
@@ -107,6 +108,22 @@ def find_row(detail, ovelse, klasse, name):
                         if r['name'] == name:
                             return r
     raise AssertionError(f'row not found: {ovelse} / {klasse} / {name}')
+
+
+def find_class(detail, ovelse, klasse):
+    for o in detail['ovelser']:
+        if o['navn'] == ovelse:
+            for c in o['classes']:
+                if c['klasse'] == klasse:
+                    return c
+    raise AssertionError(f'class not found: {ovelse} / {klasse}')
+
+
+def find_lag(detail, navn):
+    for o in detail['ovelser']:
+        if o['navn'] == navn:
+            return o
+    raise AssertionError(f'lag øvelse not found: {navn}')
 
 
 class ParseInrXFeltOpenSections(unittest.TestCase):
@@ -667,6 +684,551 @@ class ParsePlainNoDispatch(unittest.TestCase):
             detail = parse_result(pdf)
         self.assertEqual(detail['generator'], 'plain-NO')
         self.assertTrue(detail['ovelser'])
+
+
+class ParsePlainNoBareTails(unittest.TestCase):
+    """The dominant plain-NO shape (AlphaReg 2022+): bare integer
+    series cells, a bare or absent ix after the sum, premie as int
+    or plusnum — pinned on the A-shape specimen fixture."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(fixture_text('plain-no-empty.pdf'))
+
+    def test_one_ovelse_four_classes_25_rows(self):
+        self.assertEqual([o['navn'] for o in self.detail['ovelser']],
+                         ['25m Standardpistol'])
+        counts = {c['klasse']: len(c['rows'])
+                  for c in self.detail['ovelser'][0]['classes']}
+        self.assertEqual(counts, {'A': 2, 'B': 7, 'C': 12, 'D': 4})
+        self.assertEqual(sum(counts.values()), 25,
+                         'matches Antall deltakere : 5P 25')
+
+    def test_klasse_a_row_1(self):
+        row = find_row(self.detail, '25m Standardpistol', 'A',
+                       'Bjørn Martin Bruun')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Trondheim Sportsskyttere')
+        self.assertEqual(row['series'], [
+            [94, None], [94, None], [88, None],
+            [90, None], [90, None], [84, None],
+        ])
+        self.assertEqual(row['ix'], 7)
+        self.assertEqual(row['sum'], 540)
+        self.assertEqual(row['premie'], 86)
+
+    def test_klasse_a_row_2_has_ix_but_no_premie(self):
+        row = find_row(self.detail, '25m Standardpistol', 'A', 'Roar Hembre')
+        self.assertEqual(row['club'], 'Trondheim Sportsskyttere')
+        self.assertEqual(row['series'], [
+            [88, None], [90, None], [84, None],
+            [89, None], [79, None], [91, None],
+        ])
+        self.assertEqual(row['ix'], 8)
+        self.assertEqual(row['sum'], 521)
+        self.assertNotIn('premie', row)
+
+    def test_plusnum_premie_stores_the_int_sum(self):
+        row = find_row(self.detail, '25m Standardpistol', 'B',
+                       'Jan Arild Myrhaug')
+        self.assertEqual(row['club'], 'Trondhjems Pistolklubb Tpk')
+        self.assertEqual(row['series'], [
+            [87, None], [96, None], [96, None],
+            [87, None], [91, None], [91, None],
+        ])
+        self.assertEqual(row['ix'], 8)
+        self.assertEqual(row['sum'], 548)
+        self.assertEqual(row['premie'], 205, '155+50 prints as its sum')
+
+    def test_zero_ix_row(self):
+        row = find_row(self.detail, '25m Standardpistol', 'D',
+                      'Halvard Nordfjæran')
+        self.assertEqual(row['club'], 'Stjørdal Pistolklubb')
+        self.assertEqual(row['series'], [
+            [52, None], [62, None], [56, None],
+            [59, None], [47, None], [57, None],
+        ])
+        self.assertEqual(row['ix'], 0)
+        self.assertEqual(row['sum'], 333)
+        self.assertNotIn('premie', row)
+
+    def test_relist_and_lag_lines_attach_nothing(self):
+        # the DM/KM re-list pages (37 Gull./Sølv./Bronse./N.-prefixed
+        # rows) and the Lagskyting team lines (3) print after the
+        # open-stevne tables and must not land in class D
+        names = [r['name'] for c in self.detail['ovelser'][0]['classes']
+                 for r in c['rows']]
+        self.assertEqual(names.count('Tor Helge Haltvik'), 1,
+                         'the DM re-list copy must not attach again')
+        self.assertEqual(len(find_class(
+            self.detail, '25m Standardpistol', 'D')['rows']), 4)
+        self.assertEqual(len(self.detail['ovelser']), 1,
+                         'no Lag: øvelse — the AlphaReg team lines '
+                         'match no team grammar')
+
+
+class ParsePlainNoMarkedIx(unittest.TestCase):
+    """The 2021 x/star-marked ix variants, the ix-before-sum order,
+    Kirkenes premie forms, and the trailing Finale marker — pinned on
+    inline text (the corpus specimens are not committed fixtures)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            'Stevne : Åpent stevne\n'
+            'Program : Fin- og grovpistol\n'
+            'Klasse A\n'
+            '1 Håvard Hoff Ørland SS 93 93 94 92 97 95 12* 564 43+16\n'
+            'Klasse B\n'
+            '1 Raymond Thorjussen Porsgrunn Pk 94 85 88 83 75 81 506 7x\n'
+            'Klasse C\n'
+            '1 Stig Nordeng Farris SS 97 99 93 95 89 79 552 9*\n'
+            'Klasse D\n'
+            '1 Morten Jørgensen Kirkenes Pistolklubb 93 93 91 93 94 92'
+            ' 556 5 kr 30,00 B\n'
+            '2 Ingve Tobiassen Vadsø Sportskytterklubb 67 59 80 52 47 77'
+            ' 382 C\n'
+            'Klasse E\n'
+            '1 JENSSEN Johnny Mo Pk 96 93 89 92 91 95 13x 556 714 Finale\n'
+            'Klasse F\n'
+            '1 Sondre Risan Haltvik Frosta SSL 92 92 96 90 90 93 11x'
+            ' 553 432 + 220 Gull\n'
+            'Tor Hoffs minnepokal\n'
+            '1 2 3 (*) Sum\n'
+            '1 Viggo Olden Ørland SS 96 90 95 4* 281 Napp i pokalen\n'
+            '2 Håvard Hoff Ørland SS 93 93 94 6* 280\n'
+        )
+
+    def test_ix_before_sum_star_marked(self):
+        row = find_row(self.detail, 'Fin- og grovpistol', 'A', 'Håvard Hoff')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Ørland SS')
+        self.assertEqual(row['series'], [
+            [93, None], [93, None], [94, None],
+            [92, None], [97, None], [95, None],
+        ])
+        self.assertEqual(row['ix'], 12)
+        self.assertEqual(row['sum'], 564)
+        self.assertEqual(row['premie'], 59, '43+16 prints as its sum')
+
+    def test_ix_after_sum_x_marked(self):
+        row = find_row(self.detail, 'Fin- og grovpistol', 'B',
+                       'Raymond Thorjussen')
+        self.assertEqual(row['club'], 'Porsgrunn Pk')
+        self.assertEqual(row['series'], [
+            [94, None], [85, None], [88, None],
+            [83, None], [75, None], [81, None],
+        ])
+        self.assertEqual(row['ix'], 7)
+        self.assertEqual(row['sum'], 506)
+        self.assertNotIn('premie', row)
+
+    def test_star_variant_treats_the_star_like_x(self):
+        row = find_row(self.detail, 'Fin- og grovpistol', 'C', 'Stig Nordeng')
+        self.assertEqual(row['ix'], 9)
+        self.assertEqual(row['sum'], 552)
+
+    def test_kr_premie_and_premiegruppe_letter(self):
+        row = find_row(self.detail, 'Fin- og grovpistol', 'D',
+                       'Morten Jørgensen')
+        self.assertEqual(row['ix'], 5)
+        self.assertEqual(row['sum'], 556)
+        self.assertEqual(row['premie'], 30, 'kr 30,00 prints as its kr amount')
+        self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
+                                    'ix', 'sum', 'premie'},
+                         'the premiegruppe letter is not stored')
+        letter_only = find_row(self.detail, 'Fin- og grovpistol', 'D',
+                               'Ingve Tobiassen')
+        self.assertEqual(letter_only['sum'], 382)
+        self.assertNotIn('ix', letter_only, 'the row prints no ix at all')
+        self.assertNotIn('premie', letter_only)
+
+    def test_finale_marker_is_dropped(self):
+        row = find_row(self.detail, 'Fin- og grovpistol', 'E', 'Johnny Jenssen')
+        self.assertEqual(row['club'], 'Mo Pk')
+        self.assertEqual(row['ix'], 13)
+        self.assertEqual(row['sum'], 556)
+        self.assertEqual(row['premie'], 714)
+        self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
+                                    'ix', 'sum', 'premie'},
+                         'the trailing Finale word is a marker, not a column')
+
+    def test_spaced_plusnum_premie(self):
+        # the 2024 NM prints space the plusnum out ('432 + 220')
+        row = find_row(self.detail, 'Fin- og grovpistol', 'F',
+                       'Sondre Risan Haltvik')
+        self.assertEqual(row['club'], 'Frosta SSL')
+        self.assertEqual(row['ix'], 11)
+        self.assertEqual(row['sum'], 553)
+        self.assertEqual(row['premie'], 652)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_pokal_table_rows_do_not_attach(self):
+        # the pokal's anonymous '1 2 3 (*) Sum' table has no Klasse
+        # line; its rows must not land in the previous class
+        self.assertEqual(
+            len(find_class(self.detail, 'Fin- og grovpistol', 'E')['rows']),
+            1, 'Viggo Olden and Håvard Hoff stay out of Klasse E')
+
+
+class ParsePlainNoNm(unittest.TestCase):
+    """The NM championship shape (bane 2023–25): Klasse lines with the
+    column header on the same line, medals in the row tail, 'Ny
+    norsk rekord' lines between rows, and Lagskyting team sections."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(fixture_text('plain-no-nm.pdf'))
+
+    def test_ovelse_and_klasse_names_cut_at_klubb(self):
+        self.assertEqual(self.detail['ovelser'][0]['navn'],
+                         'Hurtigpistol grov')
+        self.assertEqual(
+            [c['klasse'] for c in self.detail['ovelser'][0]['classes']],
+            ['Åpen', 'Junior', 'V55', 'V65', 'V73'])
+
+    def test_row_counts_match_deltakere(self):
+        counts = {c['klasse']: len(c['rows'])
+                  for c in self.detail['ovelser'][0]['classes']}
+        self.assertEqual(counts,
+                         {'Åpen': 36, 'Junior': 4, 'V55': 16,
+                          'V65': 7, 'V73': 1})
+        self.assertEqual(sum(counts.values()), 64,
+                         'matches Antall deltakere : 64')
+
+    def test_apen_row_1(self):
+        row = find_row(self.detail, 'Hurtigpistol grov', 'Åpen', 'Pål Hembre')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Bærum PK')
+        self.assertEqual(row['series'], [
+            [97, None], [98, None], [96, None],
+            [96, None], [95, None], [96, None],
+        ])
+        self.assertEqual(row['ix'], 22)
+        self.assertEqual(row['sum'], 578)
+        self.assertEqual(row['premie'], 1269, '949+320 prints as its sum')
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_apen_row_2(self):
+        row = find_row(self.detail, 'Hurtigpistol grov', 'Åpen', 'Lasse Hovd')
+        self.assertEqual(row['pos'], 2)
+        self.assertEqual(row['club'], 'Bærum PK')
+        self.assertEqual(row['series'], [
+            [96, None], [97, None], [97, None],
+            [98, None], [91, None], [99, None],
+        ])
+        self.assertEqual(row['ix'], 16)
+        self.assertEqual(row['sum'], 578)
+        self.assertEqual(row['premie'], 832)
+        self.assertEqual(row['medal'], 'Sølv')
+
+    def test_apen_row_13_has_no_premie_or_medal(self):
+        row = find_row(self.detail, 'Hurtigpistol grov', 'Åpen', 'Erik Eknes')
+        self.assertEqual(row['pos'], 13)
+        self.assertEqual(row['club'], 'Numedal SSK')
+        self.assertEqual(row['series'], [
+            [93, None], [99, None], [92, None],
+            [92, None], [91, None], [94, None],
+        ])
+        self.assertEqual(row['ix'], 11)
+        self.assertEqual(row['sum'], 561)
+        self.assertNotIn('premie', row)
+        self.assertNotIn('medal', row)
+
+    def test_junior_row_1(self):
+        row = find_row(self.detail, 'Hurtigpistol grov', 'Junior',
+                      'Kristoffer Helgøy Henriksen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Sola PK')
+        self.assertEqual(row['series'], [
+            [94, None], [95, None], [83, None],
+            [93, None], [81, None], [86, None],
+        ])
+        self.assertEqual(row['ix'], 7)
+        self.assertEqual(row['sum'], 532)
+        self.assertEqual(row['premie'], 390)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_row_attaches_across_ny_norsk_rekord(self):
+        row = find_row(self.detail, 'Hurtigpistol grov', 'V55',
+                      'Erik Bækkevold')
+        self.assertEqual(row['club'], 'Brumunddal PK')
+        self.assertEqual(row['series'], [
+            [95, None], [96, None], [95, None],
+            [91, None], [91, None], [95, None],
+        ])
+        self.assertEqual(row['ix'], 11)
+        self.assertEqual(row['sum'], 563)
+        self.assertEqual(row['premie'], 650)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_lag_ovelser_follow_the_lag_convention(self):
+        self.assertEqual([o['navn'] for o in self.detail['ovelser'][1:]],
+                         ['Lag: Hurtigpistol grov Åpen',
+                          'Lag: Hurtigpistol grov Veteran'])
+
+    def test_lag_open_team_1(self):
+        teams = find_lag(self.detail,
+                         'Lag: Hurtigpistol grov Åpen')['classes'][0]['teams']
+        self.assertEqual(len(teams), 10)
+        team = teams[0]
+        self.assertEqual(team['pos'], 1)
+        self.assertEqual(team['team'], 'Bærum PK 1')
+        self.assertEqual(team['sum'], 1707)
+        self.assertEqual(team['ix'], 40)
+        self.assertEqual(team['medal'], 'Gull', 'from Gullplakett')
+        self.assertEqual([(m['name'], m['sum'], m['ix'])
+                          for m in team['members']],
+                         [('Lasse Hovd', 578, 16),
+                          ('Eirik Sjemmedal Ekeberg', 569, 15),
+                          ('Frank Lien', 560, 9)])
+
+    def test_lag_veteran_teams(self):
+        teams = find_lag(self.detail, 'Lag: Hurtigpistol grov Veteran'
+                         )['classes'][0]['teams']
+        self.assertEqual(len(teams), 2)
+        self.assertEqual((teams[0]['team'], teams[0]['sum'],
+                          teams[0]['ix'], teams[0]['medal']),
+                         ('Hamar SSK', 1601, 31, 'Gull'))
+        self.assertEqual((teams[1]['team'], teams[1]['sum'], teams[1]['ix']),
+                         ('Ørland SS', 1553, 26))
+        self.assertNotIn('medal', teams[1])
+
+    def test_mestere_index_sections(self):
+        # the pipeline consequence: rows with pos + medals flow the
+        # comp into nm sections, and the Lag: øvelser into nmLag
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        self.assertEqual([(s['ovelse'], s['klasse'])
+                          for s in sections['nm']],
+                         [('Hurtigpistol grov', k)
+                          for k in ('Åpen', 'Junior', 'V55', 'V65', 'V73')])
+        self.assertEqual([(s['ovelse'], s['klasse'])
+                          for s in sections['nmLag']],
+                         [('Hurtigpistol grov Åpen', 'Åpen'),
+                          ('Hurtigpistol grov Veteran', 'Veteran')])
+        apen = sections['nm'][0]
+        self.assertEqual([(p['medal'], p['name']) for p in apen['podium']],
+                         [('Gull', 'Pål Hembre'),
+                          ('Sølv', 'Lasse Hovd'),
+                          ('Bronse', 'Ole-Harald Aas')])
+        lag_podium = sections['nmLag'][0]['podium']
+        self.assertEqual(lag_podium[0]['team'], 'Bærum PK 1')
+        self.assertEqual(lag_podium[0]['sum'], 1707)
+        self.assertEqual([m['name'] for m in lag_podium[0]['members']],
+                         ['Lasse Hovd', 'Eirik Sjemmedal Ekeberg',
+                          'Frank Lien'])
+
+
+class ParsePlainNoSilhuett2024(unittest.TestCase):
+    """The silhuett-NM 2024 print: two-line Klasse headers with a
+    stranded Sum, surname-first main rows, DNS rows in the class
+    tables, finale sections to skip, and the comma-form lag member."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-silhuett-2024.pdf'))
+
+    def test_klasse_names_lose_the_stranded_sum(self):
+        self.assertEqual(self.detail['ovelser'][0]['navn'], 'Silhuettpistol')
+        self.assertEqual(
+            [c['klasse'] for c in self.detail['ovelser'][0]['classes']],
+            ['Åpen', 'Junior', 'V55', 'V65', 'V73'],
+            'Åpen/Junior print split headers, not Åpen Sum/Junior Sum')
+
+    def test_class_row_counts_match_deltakere(self):
+        counts = {c['klasse']: len(c['rows'])
+                  for c in self.detail['ovelser'][0]['classes']}
+        self.assertEqual(counts,
+                         {'Åpen': 32, 'Junior': 8, 'V55': 9,
+                          'V65': 4, 'V73': 3})
+        self.assertEqual(sum(counts.values()), 56,
+                         'matches Antall deltakere : 56 (53 + 3 DNS)')
+
+    def test_apen_row_1_flipped_surname(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Pål Hembre')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Bærum Pk')
+        self.assertEqual(row['series'], [
+            [94, None], [99, None], [88, None],
+            [94, None], [95, None], [90, None],
+        ])
+        self.assertEqual(row['ix'], 12)
+        self.assertEqual(row['sum'], 560)
+        self.assertEqual(row['premie'], 934, '822+112 prints as its sum')
+        self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
+                                    'ix', 'sum', 'premie'},
+                         'no medal word and no Finale key — pos 1 gives '
+                         'Gull in the mestere index')
+
+    def test_apen_row_12(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Roar Hembre')
+        self.assertEqual(row['pos'], 12)
+        self.assertEqual(row['club'], 'Trondheim Sportsskyttere')
+        self.assertEqual(row['series'], [
+            [89, None], [92, None], [86, None],
+            [88, None], [89, None], [92, None],
+        ])
+        self.assertEqual(row['ix'], 5)
+        self.assertEqual(row['sum'], 536)
+        self.assertNotIn('premie', row)
+
+    def test_junior_row_1_flipped_surname(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'Junior',
+                      'Sondre Risan Haltvik')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Frosta SSL')
+        self.assertEqual(row['series'], [
+            [99, None], [93, None], [84, None],
+            [97, None], [91, None], [89, None],
+        ])
+        self.assertEqual(row['ix'], 13)
+        self.assertEqual(row['sum'], 553)
+        self.assertEqual(row['premie'], 480)
+
+    def test_v55_row_1_flipped_surname(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'V55',
+                      'Ingunn Marie Engelsen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Greipstad Pk')
+        self.assertEqual(row['series'], [
+            [90, None], [87, None], [74, None],
+            [89, None], [92, None], [75, None],
+        ])
+        self.assertEqual(row['ix'], 3)
+        self.assertEqual(row['sum'], 507)
+        self.assertEqual(row['premie'], 504)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_dns_rows_keep_name_club_status(self):
+        junior = find_row(self.detail, 'Silhuettpistol', 'Junior',
+                          'Kristoffer Helgøy Henriksen')
+        self.assertEqual(junior['club'], 'Sola Pk')
+        self.assertEqual(junior['status'], 'DNS')
+        self.assertNotIn('sum', junior)
+        v55 = find_row(self.detail, 'Silhuettpistol', 'V55',
+                       'Bjørn Harald Vik')
+        self.assertEqual(v55['club'], 'Ørland Sportsskyttere')
+        self.assertEqual(v55['status'], 'DNS')
+        v65 = find_row(self.detail, 'Silhuettpistol', 'V65',
+                       'Harald André Knoop')
+        self.assertEqual(v65['club'], 'Sola Pk')
+        self.assertEqual(v65['status'], 'DNS')
+
+    def test_melendez_row_stays_as_printed(self):
+        # 'O.' is not all-alpha, so the surname flip must not fire
+        row = find_row(self.detail, 'Silhuettpistol', 'Åpen',
+                      'O. MELENDEZ Carlos D.')
+        self.assertEqual(row['club'], 'Stavanger Pk')
+
+    def test_finale_sections_do_not_leak_into_the_tables(self):
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual(len(apen), 32)
+        # the Finaleskyting/Finaleserie rows are sum-only re-lists
+        # of main-table people (sums 20/17/13…), never class rows
+        self.assertNotIn(20, [r['sum'] for r in apen])
+        self.assertNotIn(17, [r['sum'] for r in apen])
+
+    def test_lag_øvelse_and_comma_member(self):
+        teams = find_lag(self.detail,
+                         'Lag: Silhuettpistol Åpen')['classes'][0]['teams']
+        self.assertEqual(len(teams), 7)
+        team = teams[0]
+        self.assertEqual(team['pos'], 1)
+        self.assertEqual(team['team'], 'Bærum Pk 1')
+        self.assertEqual(team['sum'], 1657)
+        self.assertEqual(team['ix'], 38)
+        self.assertEqual(team['medal'], 'Gull')
+        self.assertEqual([(m['name'], m['sum'], m['ix'])
+                          for m in team['members']],
+                         [('Pål Hembre', 560, 12),
+                          ('Ole-Harald Aas', 552, 16),
+                          ('Lasse Hovd', 545, 10)])
+        comma_form = teams[1]['members'][2]
+        self.assertEqual((comma_form['name'], comma_form['sum'],
+                          comma_form['ix']),
+                         ('Lars Erik Fjelldal', 532, 8),
+                         'FJELLDAL, Lars Erik flips like the megalink '
+                         'surname rule')
+
+
+class ParsePlainNoStatusRows(unittest.TestCase):
+    """DNF/DNS furniture of the 2025 NM prints: pos-led and pos-less
+    status rows, DNF teams, DNF members and bare-name DNS members."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            'Stevne : Norgesmesterskap\n'
+            'Program : Standardpistol\n'
+            'Klasse Menn\n'
+            '30 Irene Askeland Bjørkelangen Pk 84 84 82 0 0 0 2x 250 DNF\n'
+            '25 Pål Kristoffer Sørvoll Tønsberg og Omegn PK 90 92 47 2x DNF\n'
+            '35 Olav Melkild Sunndal PK DNF\n'
+            'Klasse Kvinner\n'
+            'Amanda Kristine Hansen Fredrikstad Sportsskyttere DNS\n'
+            'Lagskyting klasse Åpen\n'
+            '11 Sunndal PK DNF\n'
+            'ØRSUND Jon 529- 6x\n'
+            'MELKILD Olav DNF\n'
+            'Hafrsfjord PK 2 DNS\n'
+            'BJØRNSEN Ann-Elin\n'
+        )
+
+    def test_full_row_with_trailing_dnf(self):
+        row = find_row(self.detail, 'Standardpistol', 'Menn', 'Irene Askeland')
+        self.assertEqual(row['pos'], 30)
+        self.assertEqual(row['series'], [
+            [84, None], [84, None], [82, None],
+            [0, None], [0, None], [0, None],
+        ])
+        self.assertEqual(row['ix'], 2)
+        self.assertEqual(row['sum'], 250)
+        self.assertEqual(row['status'], 'DNF')
+
+    def test_partial_dnf_row_keeps_the_person(self):
+        row = find_row(self.detail, 'Standardpistol', 'Menn',
+                      'Pål Kristoffer Sørvoll')
+        self.assertEqual(row['pos'], 25)
+        self.assertEqual(row['club'], 'Tønsberg og Omegn PK')
+        self.assertEqual(row['status'], 'DNF')
+        self.assertNotIn('series', row)
+
+    def test_pos_led_dnf_without_any_series(self):
+        row = find_row(self.detail, 'Standardpistol', 'Menn', 'Olav Melkild')
+        self.assertEqual(row['pos'], 35)
+        self.assertEqual(row['club'], 'Sunndal PK')
+        self.assertEqual(row['status'], 'DNF')
+        self.assertNotIn('series', row)
+
+    def test_posless_dns_row(self):
+        row = find_row(self.detail, 'Standardpistol', 'Kvinner',
+                      'Amanda Kristine Hansen')
+        self.assertEqual(row['club'], 'Fredrikstad Sportsskyttere')
+        self.assertEqual(row['status'], 'DNS')
+        self.assertNotIn('pos', row)
+
+    def test_dnf_team_with_members(self):
+        teams = find_lag(self.detail,
+                         'Lag: Standardpistol Åpen')['classes'][0]['teams']
+        self.assertEqual(len(teams), 2)
+        team = teams[0]
+        self.assertEqual((team['pos'], team['team'], team['status']),
+                         (11, 'Sunndal PK', 'DNF'))
+        self.assertNotIn('sum', team)
+        self.assertEqual([(m['name'], m.get('sum'), m.get('ix'))
+                          for m in team['members']],
+                         [('Jon Ørsund', 529, 6), ('Olav Melkild', None, None)])
+        self.assertEqual(team['members'][1]['status'], 'DNF')
+
+    def test_posless_dns_team_with_bare_members(self):
+        team = find_lag(self.detail,
+                        'Lag: Standardpistol Åpen')['classes'][0]['teams'][1]
+        self.assertEqual(team['team'], 'Hafrsfjord PK 2')
+        self.assertEqual(team['status'], 'DNS')
+        self.assertEqual([m['name'] for m in team['members']],
+                         ['Ann-Elin Bjørnsen'])
 
 
 class ParseDatotid(unittest.TestCase):

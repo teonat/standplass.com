@@ -104,60 +104,485 @@ def parse_result(pdf):
     raise UnsupportedFormatError(f'unrecognized result file family: {family}')
 
 
-_PLAINNO_KLASSE = re.compile(r'^Klasse\s+(.+?)(?:\s+-\s+.+)?$')
+# plain-NO section furniture. Klasse lines print the column names
+# after the class name — 'Klasse Åpen Klubb 1 2 3 4 5 6 ( * ) Sum
+# Premie', 'Klasse A 1 2 3 4 5 6 (*) Sum Premie', the old 'Klasse
+# C - <øvelse>' print, silhuett-2024's split 'Klasse Åpen Sum' +
+# 'Klubb …' pair — so the name is cut free of everything from
+# 'Klubb', a 1..N series enumeration, or a stranded column word on.
+# 'Lagskyting klasse <X>' sections become their own 'Lag: <program>
+# <X>' øvelser (the mestere index routes that prefix into nmLag),
+# created lazily so a section whose lines match no team grammar
+# attaches nothing. 'Finaleskyting'/'Finaleserie' sections re-list
+# main-table people with finale-only sums and are skipped whole.
+_PLAINNO_KLASSE = re.compile(r'^Klasse\s+(.+)$')
+_PLAINNO_LAG = re.compile(r'^Lagskyting\s+[Kk]lasse\s+(.+)$')
+_PLAINNO_FINALE = re.compile(r'^Final')
 _PLAINNO_ROW = re.compile(
     r'^(?P<pos>\d+)\s+(?P<region>.+?)\s+'
     r'(?P<cells>(?:\d+\s+\d+x,\s+)+)(?P<sum>\d+)\s+(?P<ix>\d+)x$'
 )
+# bare-cell tail vocabulary: a marked ix ('22x', '12*', '6X' — one
+# 2022 print capitalizes), a plusnum premie ('949+320'), a 'kr
+# 30,00' premie, a premiegruppe letter (Kirkenes), and the
+# dash-fused/spaced lag totals ('1707-40x', '560- 9x')
+_PLAINNO_IX = re.compile(r'^(\d+)[xX*]$')
+_PLAINNO_PLUSNUM = re.compile(r'^(\d+)\+(\d+)$')
+_PLAINNO_MONEY = re.compile(r'^(\d+),\d\d$')
+_PLAINNO_DASH_TOTAL = re.compile(r'^(\d+)-(\d+)[xX]$')
+# column-name words a bare enumeration line or a Klasse tail can end in
+_PLAINNO_COLWORD = re.compile(
+    r'^(?:\(\s*\*\s*\)|\(\s*\)|Sum|SUM|Serie|Premie|Medalje)$')
+_PLAINNO_COL_TAIL = {'Sum', 'Premie', 'Medalje', '(*)', '( * )',
+                     '()', '( )'}
 
 
 def parse_plain_no(text):
-    """Parse plain-Norwegian-family text (2021-era) into the detail shape.
+    """Parse plain-Norwegian-family text into the detail shape.
 
-    Rows print 'NN Mx,' series cells and end with a sum + total-x cell;
-    the øvelse name comes from the 'Program :' header and classes from
-    'Klasse <X> - <øvelse>' lines.
+    Sections are 'Klasse <name>' lines (the øvelse name comes from
+    the 'Program :' header) and 'Lagskyting klasse <name>' team
+    sections; the championship files also print 'Finaleskyting'/
+    'Finaleserie' sections whose rows match the row grammar but
+    only re-list main-table people, so parsing skips to the next
+    Klasse line. Rows are the 2021 comma-cell print or bare integer
+    series cells with a decorated tail, split by the series-to-sum
+    arithmetic.
     """
     detail = {'generator': 'plain-NO'}
     program = re.search(r'^Program\s*:\s*(.+)$', text, re.MULTILINE)
-    ovelse = {'navn': program.group(1).strip() if program else 'Ukjent',
-              'classes': []}
+    program = program.group(1).strip() if program else 'Ukjent'
+    ovelse = {'navn': program, 'classes': []}
+    lag_ovelser = []
     current = None
+    lag = None
+    skipping = False
     for line in text.split('\n'):
         line = line.strip()
         if not line:
             continue
+        if _PLAINNO_FINALE.match(line):
+            skipping = True
+            current = lag = None
+            continue
+        if skipping and not _PLAINNO_KLASSE.match(line):
+            continue
+        skipping = False
         klasse = _PLAINNO_KLASSE.match(line)
         if klasse:
-            current = {'klasse': klasse.group(1).strip(), 'rows': []}
+            current = {'klasse': _plainno_klasse_name(klasse.group(1)),
+                       'rows': []}
             ovelse['classes'].append(current)
+            lag = None
+            continue
+        lag_header = _PLAINNO_LAG.match(line)
+        if lag_header:
+            current = None
+            lag = {'klasse': _plainno_klasse_name(lag_header.group(1)),
+                   'ovelse': None}
+            continue
+        if _plainno_bare_columns(line):
+            # an anonymous table (a pokal re-list) starts here; its
+            # rows must not land in the previous Klasse section
+            current = lag = None
+            continue
+        if lag is not None:
+            _parse_plain_no_lag_line(line, lag, lag_ovelser, program)
             continue
         if current is None:
             continue
         row = _parse_plain_no_row(line)
+        if row is None:
+            row = _plainno_status_line(line)
         if row is not None:
             current['rows'].append(row)
-    detail['ovelser'] = [ovelse] if ovelse['classes'] else []
+    detail['ovelser'] = (
+        [ovelse] if ovelse['classes'] else []) + lag_ovelser
     return detail
 
 
-def _parse_plain_no_row(line):
-    match = _PLAINNO_ROW.match(line)
-    if not match:
+def _plainno_enumeration(tokens, i):
+    """True when tokens[i] starts a '1 2 3 …' series enumeration."""
+    expect = 1
+    seen = 0
+    for token in tokens[i:]:
+        if not token.isdigit() or int(token) != expect:
+            break
+        expect += 1
+        seen += 1
+    return seen >= 2
+
+
+def _plainno_klasse_name(rest):
+    """Cut a Klasse-line's tail down to the class name."""
+    # the old print puts the øvelse after a dash: 'Klasse C - <øvelse>'
+    dash = re.match(r'^(.+?)\s+-\s+.+$', rest)
+    if dash:
+        return dash.group(1).strip()
+    tokens = rest.split()
+    cut = len(tokens)
+    for i, token in enumerate(tokens):
+        if token == 'Klubb' or _plainno_enumeration(tokens, i):
+            cut = i
+            break
+    name = tokens[:cut]
+    while name and name[-1] in _PLAINNO_COL_TAIL:
+        name.pop()  # a stranded column word ('Klasse Åpen Sum')
+    return ' '.join(name).rstrip(':')
+
+
+def _plainno_bare_columns(line):
+    """True for a bare column header ('1 2 3 (*) Sum') — a table no
+    Klasse line names, so row attachment stops until the next one."""
+    tokens = line.split()
+    if (len(tokens) < 3 or not tokens[0].isdigit()
+            or int(tokens[0]) != 1):
+        return False
+    i = 0
+    expect = 1
+    while i < len(tokens) and tokens[i].isdigit():
+        if int(tokens[i]) != expect:
+            return False
+        i += 1
+        expect += 1
+    return all(_PLAINNO_COLWORD.match(t) for t in tokens[i:])
+
+
+def _plainno_surname_first(token):
+    """True for an all-uppercase alphabetic surname token (≥ 2
+    letters) — the surname-first print the 2024+ championship files
+    use ('HEMBRE Pål'). 'O.' is not all-alpha and stays as printed."""
+    token = token.rstrip(',')
+    return len(token) >= 2 and token.isalpha() and token.isupper()
+
+
+def _flip_surname_first(name):
+    """'HEMBRE Pål' → 'Pål Hembre' for the surname-first prints —
+    the megalink precedent. A trailing comma on the surname token
+    ('FJELLDAL, Lars Erik' → 'Lars Erik Fjelldal') is stripped
+    first."""
+    tokens = name.split()
+    if not tokens or not _plainno_surname_first(tokens[0]):
+        return name
+    surname = tokens[0].rstrip(',').capitalize()
+    given = tokens[1:]
+    return ' '.join(given + [surname]) if given else surname
+
+
+def _plainno_person(pos, region, medal=None):
+    name, club = _split_name_club(region)
+    if not name:
         return None
-    cells = [
-        [int(score), int(inner)]
-        for score, inner in re.findall(r'(\d+)\s+(\d+)x', match.group('cells'))
-    ]
-    name, club = _split_name_club(match.group('region').split())
-    row = {'pos': int(match.group('pos'))}
-    row['name'] = name
+    row = {'pos': pos, 'name': _flip_surname_first(name)}
     if club:
         row['club'] = club
-    row['series'] = cells
-    row['ix'] = int(match.group('ix'))
-    row['sum'] = int(match.group('sum'))
+    if medal:
+        row['medal'] = medal
     return row
+
+
+def _parse_plain_no_row(line):
+    """Parse one plain-NO person row; None for non-row lines.
+
+    Keeps the 2021 comma-cell grammar (the working control) and adds
+    the bare-cell grammar every later plain-NO product prints:
+    '<pos> <name> <club> <N scores> <tail>', the tail carrying the
+    sum, an ix (marked 'Nx'/'N*' or bare, before or after the sum),
+    a premie (int, plusnum, or 'kr X,YY'), a medal, a 'Finale' marker,
+    a DNF/DNS/DSQ status, or a Kirkenes premiegruppe letter.
+    """
+    match = _PLAINNO_ROW.match(line)
+    if match:
+        cells = [
+            [int(score), int(inner)]
+            for score, inner in re.findall(r'(\d+)\s+(\d+)x', match.group('cells'))
+        ]
+        name, club = _split_name_club(match.group('region').split())
+        row = {'pos': int(match.group('pos'))}
+        row['name'] = name
+        if club:
+            row['club'] = club
+        row['series'] = cells
+        row['ix'] = int(match.group('ix'))
+        row['sum'] = int(match.group('sum'))
+        return row
+    return _parse_plain_no_bare_row(line)
+
+
+def _parse_plain_no_bare_row(line):
+    tokens = line.split()
+    if len(tokens) < 3 or not tokens[0].isdigit():
+        return None
+    pos = int(tokens[0])
+    rest = tokens[1:]
+    medal = None
+    if rest[-1] in _MEDALS:
+        medal = rest[-1]
+        rest = rest[:-1]
+    status = _status_token(rest[-1]) if rest else None
+    if status:
+        rest = rest[:-1]
+    if rest and rest[-1] == 'Finale':
+        rest = rest[:-1]  # a finale-qualification marker, not data
+    if not rest:
+        return None
+    start = next((i for i, t in enumerate(rest) if t.isdigit()), None)
+    region = rest[:start] if start is not None else rest
+    row = _plainno_person(pos, region, medal)
+    if row is None:
+        return None
+    parsed = _plainno_tail(rest[start:]) if start is not None else None
+    if parsed is None:
+        if not status:
+            return None
+        row['status'] = status  # a DNF row with a partial or absent tail
+        return row
+    premie, ix, total, cells = parsed
+    row['series'] = cells
+    if ix is not None:
+        row['ix'] = ix
+    row['sum'] = total
+    if premie is not None:
+        row['premie'] = premie
+    if status:
+        row['status'] = status
+    return row
+
+
+def _plainno_series(cell_tokens, sum_token):
+    """([[score, None], …], total) when every cell token is an
+    integer and the cells sum to the printed total — the arithmetic
+    that pins where a bare row's series ends."""
+    if not cell_tokens or not sum_token.isdigit():
+        return None
+    values = []
+    for token in cell_tokens:
+        if not token.isdigit():
+            return None
+        values.append(int(token))
+    total = int(sum_token)
+    if sum(values) != total:
+        return None
+    return [[v, None] for v in values], total
+
+
+def _plainno_tail(tail):
+    """Split a bare row's numeric tail into (premie, ix, sum, cells).
+
+    Prize decorations that cannot be confused with series cells are
+    stripped first: a plusnum ('949+320', or spaced out as '432 +
+    220' in the 2024 NM prints — either way it stores its int sum),
+    a 'kr 30,00' pair (stores its kr amount), or a single
+    premiegruppe letter (dropped — it is not a prize value). What
+    remains is
+    '<cells> <Nx|N*> <sum> [<premie int>]' (2021 and NM prints put
+    the marked ix before the sum), '<cells> <sum> <Nx>' (AlphaReg
+    puts it after), or all integers with one to three tail values —
+    sum, bare ix, int premie — where the arithmetic picks the split.
+    A bare int directly after the sum is the ix, never a premie: the
+    ix-less rows that also print a premie carry it in a plusnum or
+    'kr' form.
+    """
+    rest = list(tail)
+    premie = None
+    while rest:
+        last = rest[-1]
+        plus = _PLAINNO_PLUSNUM.match(last)
+        if plus:
+            premie = int(plus.group(1)) + int(plus.group(2))
+            rest.pop()
+            continue
+        if (len(rest) >= 3 and rest[-2] == '+'
+                and rest[-3].isdigit() and last.isdigit()):
+            # the 2024 NM prints space the plusnum out ('432 + 220')
+            premie = int(rest[-3]) + int(last)
+            del rest[-3:]
+            continue
+        if len(last) == 1 and last.isalpha() and last not in 'xX':
+            rest.pop()  # a Kirkenes premiegruppe letter
+            continue
+        if (len(rest) >= 2 and rest[-2] == 'kr'
+                and _PLAINNO_MONEY.match(last)):
+            premie = int(_PLAINNO_MONEY.match(last).group(1))
+            del rest[-2:]
+            continue
+        break
+    marked = [i for i, t in enumerate(rest) if _PLAINNO_IX.match(t)]
+    if len(marked) > 1:
+        return None
+    if marked:
+        mi = marked[0]
+        ix = int(_PLAINNO_IX.match(rest[mi]).group(1))
+        # marked ix before the sum: '<cells> 12x 564 [<premie int>]'
+        if mi + 1 < len(rest):
+            series = _plainno_series(rest[:mi], rest[mi + 1])
+            if series is not None:
+                cells, total = series
+                after = rest[mi + 2:]
+                if not after:
+                    return premie, ix, total, cells
+                if (len(after) == 1 and after[0].isdigit()
+                        and premie is None):
+                    return int(after[0]), ix, total, cells
+                return None
+        # marked ix after the sum: '<cells> 506 7x [<premie int>]'
+        if mi >= 2:
+            series = _plainno_series(rest[:mi - 1], rest[mi - 1])
+            if series is not None:
+                cells, total = series
+                after = rest[mi + 1:]
+                if not after:
+                    return premie, ix, total, cells
+                if (len(after) == 1 and after[0].isdigit()
+                        and premie is None):
+                    return int(after[0]), ix, total, cells
+        return None
+    # all-bare tail: '<cells> <sum> [<ix>] [<premie int>]'
+    for n_tail in (3, 2, 1):
+        if len(rest) < n_tail + 1:
+            continue
+        if not all(t.isdigit() for t in rest[len(rest) - n_tail + 1:]):
+            continue
+        series = _plainno_series(rest[:len(rest) - n_tail],
+                                 rest[len(rest) - n_tail])
+        if series is None:
+            continue
+        cells, total = series
+        if n_tail == 3:
+            return int(rest[-1]), int(rest[-2]), total, cells
+        if n_tail == 2:
+            return premie, int(rest[-1]), total, cells
+        return premie, None, total, cells
+    return None
+
+
+def _plainno_status_line(line):
+    """A pos-less 'NAME CLUB DNF/DNS' line — the 2024–25 prints
+    close their class tables with them ('VIK Bjørn Harald Ørland
+    Sportsskyttere DNS'). The region must be words only: the felt
+    slash-cell prints also end rows with DNF, but their region
+    carries the whole series and is not a name/club pair."""
+    tokens = line.split()
+    if len(tokens) < 2 or tokens[0].isdigit():
+        return None
+    status = _status_token(tokens[-1])
+    if status is None:
+        return None
+    if any(ch.isdigit() for tok in tokens[:-1] for ch in tok):
+        return None
+    name, club = _split_name_club(tokens[:-1])
+    if not name:
+        return None
+    row = {'name': _flip_surname_first(name)}
+    if club:
+        row['club'] = club
+    row['status'] = status
+    return row
+
+
+def _plainno_lag_medal(token):
+    """'Gull'/'Gullplakett' → 'Gull' (2025 drops the plakett)."""
+    if token in _MEDALS:
+        return token
+    if token.endswith('plakett') and token[:-len('plakett')] in _MEDALS:
+        return token[:-len('plakett')]
+    return None
+
+
+def _plainno_dash_total(tokens):
+    """(sum, ix, tokens_consumed) for a lag total at the tail —
+    fused ('1707-40x') or with the dash's space kept ('1504- 7x')."""
+    if not tokens:
+        return None
+    fused = _PLAINNO_DASH_TOTAL.match(tokens[-1])
+    if fused:
+        return int(fused.group(1)), int(fused.group(2)), 1
+    if (len(tokens) >= 2 and tokens[-2].endswith('-')
+            and _PLAINNO_IX.match(tokens[-1])):
+        return (int(tokens[-2].rstrip('-')),
+                int(_PLAINNO_IX.match(tokens[-1]).group(1)), 2)
+    return None
+
+
+def _plainno_lag_entry(lag, lag_ovelser, program):
+    """The lag section's class dict, creating the 'Lag: <program>
+    <klasse>' øvelse on the first line that attaches — sections
+    whose team lines match nothing (the AlphaReg team print) never
+    create one."""
+    if lag['ovelse'] is None:
+        lag['ovelse'] = {
+            'navn': f'Lag: {program} {lag["klasse"]}',
+            'classes': [{'klasse': lag['klasse'], 'teams': []}],
+        }
+        lag_ovelser.append(lag['ovelse'])
+    return lag['ovelse']['classes'][0]
+
+
+def _parse_plain_no_lag_line(line, lag, lag_ovelser, program):
+    """Parse one 'Lagskyting' section line.
+
+    Teams print '<pos> <club> <sum>-<ix>x [Gull|Sølv|Bronse]plakett'
+    or, when they did not finish, '<pos> <club> DNF' / '<club> DNS'
+    (2025 forms). Members print surname-first with their own dash
+    total ('HOVD Lasse 560- 9x'), with a DNF of their own, or as
+    bare names under a DNS team. A member-status line and a pos-less
+    DNS team line look alike; the surname-first token tells them
+    apart ('MELKILD Olav DNF' vs 'Hafrsfjord PK 2 DNS').
+    """
+    tokens = line.split()
+    if len(tokens) < 2:
+        return
+    medal = _plainno_lag_medal(tokens[-1])
+    head = tokens[:-1] if medal else list(tokens)
+    status = _status_token(head[-1]) if len(head) > 1 else None
+    if status:
+        head = head[:-1]
+    if not head:
+        return
+    if head[0].isdigit():
+        pos = int(head[0])
+        team_tokens = head[1:]
+        total = _plainno_dash_total(team_tokens)
+        if total is not None:
+            team_tokens = team_tokens[:len(team_tokens) - total[2]]
+        if team_tokens and (total is not None or status):
+            team = {'pos': pos, 'team': ' '.join(team_tokens)}
+            if total is not None:
+                team['sum'], team['ix'] = total[0], total[1]
+            if medal:
+                team['medal'] = medal
+            if status:
+                team['status'] = status
+            team['members'] = []
+            _plainno_lag_entry(
+                lag, lag_ovelser, program)['teams'].append(team)
+        return
+    if status and not _plainno_surname_first(head[0]):
+        # a pos-less team line: '<club> DNS'
+        team = {'team': ' '.join(head), 'status': status, 'members': []}
+        _plainno_lag_entry(lag, lag_ovelser, program)['teams'].append(team)
+        return
+    # member sublines carry a dash total or a status; anything else
+    # is a member only as a bare name under a DNS/DNF team
+    total = _plainno_dash_total(head)
+    if total is None and status is None:
+        if lag['ovelse'] is None:
+            return
+        teams = lag['ovelse']['classes'][0]['teams']
+        if (not teams or not teams[-1].get('status')
+                or any(t.isdigit() for t in head)):
+            return
+    if lag['ovelse'] is None:
+        return
+    name_tokens = head[:len(head) - total[2]] if total is not None else head
+    if not name_tokens:
+        return
+    member = {'name': _flip_surname_first(' '.join(name_tokens))}
+    if total is not None:
+        member['sum'], member['ix'] = total[0], total[1]
+    if status:
+        member['status'] = status
+    lag['ovelse']['classes'][0]['teams'][-1]['members'].append(member)
 
 
 # 'Aron S. Drammen' (Aron Skytterklubb, Drammen) — a medial single
