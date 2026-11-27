@@ -12,6 +12,7 @@ Run tests directly:
 """
 
 import re
+import unicodedata
 
 # Bump when parsing behavior changes: stored detail files carry the
 # version they were parsed with, and older files are re-parsed.
@@ -119,10 +120,14 @@ _PLAINNO_KLASSE = re.compile(r'^Klasse\s+(.+)$')
 _PLAINNO_LAG = re.compile(r'^Lagskyting\s+[Kk]lasse\s+(.+)$')
 _PLAINNO_FINALE = re.compile(r'^Final')
 # 'Finaleskyting klasse Åpen' / 'Finaleserie klasse Junior Sum' /
-# 'Finaleskyting klasse Åpen ______________' — the class is the first
-# token after 'klasse'; trailing 'Sum' (a column-name remnant) and
-# underscores are decoration.
-_PLAINNO_FINALE_KLASSE = re.compile(r'^Final\w*\s+klasse\s+(\S+)')
+# 'Finaleskyting klasse Åpen ______________' / 'Finaleskyting klasse
+# Junior Kvinner 1 2 3 4 5 6 7 8 9 10 Sum' — the class is everything
+# after 'klasse', cut free of column-enumeration words and stranded
+# column names by _plainno_klasse_name (the same cut the Klasse lines
+# get). Single-token ('Kvinner') and multi-token ('Junior Kvinner')
+# class names both survive; 'Junior Sum' yields 'Junior' (Sum is a
+# column-name remnant to strip).
+_PLAINNO_FINALE_KLASSE = re.compile(r'^Final\w*\s+klasse\s+(.+)$')
 # the standalone '(so)' marker trailing a finale row's sum (2024);
 # 2023 fuses it into a series digit ('3(so)') — handled by not
 # matching as a pure digit during the name/club split.
@@ -183,7 +188,7 @@ def parse_plain_no(text):
         if finale_header:
             skipping = True
             current = lag = None
-            finale_class = finale_header.group(1)
+            finale_class = _plainno_klasse_name(finale_header.group(1))
             continue
         if _PLAINNO_FINALE.match(line):
             # a 'Finalerunde' or other finale line without a klasse —
@@ -260,8 +265,11 @@ def _plainno_klasse_name(rest):
             cut = i
             break
     name = tokens[:cut]
-    while name and name[-1] in _PLAINNO_COL_TAIL:
-        name.pop()  # a stranded column word ('Klasse Åpen Sum')
+    while name and (name[-1] in _PLAINNO_COL_TAIL
+                    or not any(c.isalnum() for c in name[-1])):
+        # a stranded column word ('Klasse Åpen Sum') or a decoration
+        # token ('Finaleskyting klasse Åpen ______________')
+        name.pop()
     return ' '.join(name).rstrip(':')
 
 
@@ -593,13 +601,32 @@ def _stamp_plainno_finale_medals(ovelser, finale_medals):
                     r['medal'] = False
 
 
+def _ascii_fold(s):
+    """Fold Scandinavian characters to their ascii base for name
+    matching: 'Schüller' → 'Schuller', 'Østli' → 'Ostli'. NFKD
+    decomposes combined characters, and the non-ascii combining marks
+    are dropped."""
+    return unicodedata.normalize('NFKD', s).encode('ascii', 'ignore') \
+        .decode('ascii')
+
+
 def _match_plainno_medal_row(medal_name, medal_club, rows):
     """Find the qualification row matching a finale medalist.
 
     Exact normalized name+club first, then a prefix fallback (the
     finale may print a name variant). Club matching is
     case-insensitive with trailing dots stripped ('Bærum Pk' ==
-    'Bærum PK'). Mirrors the Task 7 leon matcher.
+    'Bærum PK'). Mirrors the Task 7 leon matcher for the first two
+    passes.
+
+    The Finpistol finale sections print long-form club names
+    ('Sola Pistolklubb') where the qualification table prints the
+    abbreviation ('Sola Pk'), and occasionally diverge on a character
+    ('Schüller' vs 'Schuller'). Two name-only fallback passes handle
+    these: exact name (ignoring club) with ascii-folding of
+    Scandinavian characters, then a prefix name match with the same
+    folding. Both are scoped to the class's rows, so same-name
+    different-person collisions are not a practical risk.
     """
     norm_m_name = medal_name.lower()
     norm_m_club = (medal_club or '').lower().rstrip('.')
@@ -613,6 +640,15 @@ def _match_plainno_medal_row(medal_name, medal_club, rows):
         if (r_club == norm_m_club
                 and (r_name.startswith(norm_m_name)
                      or norm_m_name.startswith(r_name))):
+            return r
+    fold_m_name = _ascii_fold(norm_m_name)
+    for r in rows:
+        if _ascii_fold(r.get('name', '').lower()) == fold_m_name:
+            return r
+    for r in rows:
+        r_name = _ascii_fold(r.get('name', '').lower())
+        if (r_name.startswith(fold_m_name)
+                or fold_m_name.startswith(r_name)):
             return r
     return None
 

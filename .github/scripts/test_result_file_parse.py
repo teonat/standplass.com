@@ -1061,6 +1061,10 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
         self.assertEqual(row['sum'], 560)
         self.assertEqual(row['premie'], 934, '822+112 prints as its sum')
         self.assertEqual(row['medal'], 'Gull')
+        self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
+                                    'ix', 'sum', 'premie', 'medal'},
+                         'no stray keys — medal is the finale stamp, '
+                         'no Finale key leaks')
 
     def test_apen_row_12(self):
         row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Roar Hembre')
@@ -1388,6 +1392,173 @@ class ParsePlainNoSilhuett2025Finale(unittest.TestCase):
              ('Sølv', 'Ane Bjørkås Torgersen')])
         self.assertEqual(len(junior['podium']), 3,
                          'no duplicate Gull from pos-1 Haltvik')
+
+
+class ParsePlainNoFinpistol2023Finale(unittest.TestCase):
+    """The Finpistol-NM 2023 print: a 'Finaleskyting klasse Kvinner'
+    section whose rows use ' - ' series separators. The Kvinner medals
+    come from the finale (owner ruling extended to all finale-bearing
+    NM comps); the previously-wrong qual-pos-3 Britt Elena Wollan
+    Bronse is suppressed (medal: False), and the finale's actual
+    Bronse (Gunn Heidi Sønsterud Haugen, qual pos 4) takes her place.
+    Classes without a finale (Menn, Junior Menn, V55…) keep their
+    in-table medals."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-finpistol-2023.pdf'))
+
+    def test_kvinner_finale_medals_override_qualification_pos(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')
+        by_pos = {r['pos']: r for r in kvinner['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+        self.assertEqual(by_pos[1]['name'], 'Mariell Olsen Vestnes')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Elena Eikevoll Heltne')
+        self.assertEqual(by_pos[3]['medal'], False,
+                         'Wollan qual pos 3 did not medal in finale')
+        self.assertEqual(by_pos[4]['medal'], 'Bronse')
+        self.assertEqual(by_pos[4]['name'],
+                         'Gunn Heidi Sønsterud Haugen')
+
+    def test_menn_in_table_medals_untouched(self):
+        menn = find_class(self.detail, 'Finpistol', 'Menn')
+        by_pos = {r['pos']: r for r in menn['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+
+    def test_mestere_index_kvinner_podium_from_finale(self):
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        kvinner = next(s for s in sections['nm']
+                       if s['klasse'] == 'Kvinner')
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in kvinner['podium']),
+            [('Bronse', 'Gunn Heidi Sønsterud Haugen'),
+             ('Gull', 'Mariell Olsen Vestnes'),
+             ('Sølv', 'Elena Eikevoll Heltne')])
+        self.assertEqual(len(kvinner['podium']), 3,
+                         'no duplicate Bronse from pos-3 Wollan')
+
+
+class ParsePlainNoFinpistol2024Finale(unittest.TestCase):
+    """The Finpistol-NM 2024 print: two finale sections — 'Finaleskyting
+    klasse Kvinner' (single-token class, stray column header line) and
+    'Finaleskyting klasse Junior Kvinner 1 2 3 4 5 6 7 8 9 10 Sum'
+    (multi-token class with the column enumeration fused onto the
+    header). The Junior Kvinner finale also prints long-form club names
+    ('Sola Pistolklubb') and a divergent character ('Schüller' vs
+    'Schuller') — matched by the name-only + ascii-fold fallbacks."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-finpistol-2024.pdf'))
+
+    def test_kvinner_finale_medals_override_qualification_pos(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')
+        by_pos = {r['pos']: r for r in kvinner['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], False,
+                         'Eikevoll Heltne qual pos 1 did not medal')
+        self.assertEqual(by_pos[2]['medal'], False,
+                         'Støle qual pos 2 did not medal')
+        self.assertEqual(by_pos[3]['medal'], 'Gull')
+        self.assertEqual(by_pos[3]['name'], 'Mariell Olsen Vestnes')
+        self.assertEqual(by_pos[4]['medal'], 'Bronse')
+        self.assertEqual(by_pos[4]['name'], 'Ann Helen Aune')
+        self.assertEqual(by_pos[7]['medal'], 'Sølv')
+        self.assertEqual(by_pos[7]['name'],
+                         'Gunn Heidi Sønsterud Haugen')
+
+    def test_junior_kvinner_finale_medals_from_multi_token_class(self):
+        # the finale header 'Finaleskyting klasse Junior Kvinner 1 2 3
+        # 4 5 6 7 8 9 10 Sum' must yield class 'Junior Kvinner' (not
+        # 'Junior'), so the stamps land on the right qualification rows
+        jk = find_class(self.detail, 'Finpistol', 'Junior Kvinner')
+        by_pos = {r['pos']: r for r in jk['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+        self.assertEqual(by_pos[1]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Tiril Fredrikke Schuller',
+                         'finale printed Schüller; ascii-fold matched '
+                         'the qualification Schuller')
+        self.assertEqual(by_pos[3]['medal'], 'Bronse')
+        self.assertEqual(by_pos[3]['name'], 'Eline Melkild Aalmo')
+
+    def test_mestere_index_podiums_from_finale(self):
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        kvinner = next(s for s in sections['nm']
+                       if s['klasse'] == 'Kvinner')
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in kvinner['podium']),
+            [('Bronse', 'Ann Helen Aune'),
+             ('Gull', 'Mariell Olsen Vestnes'),
+             ('Sølv', 'Gunn Heidi Sønsterud Haugen')])
+        jk = next(s for s in sections['nm']
+                  if s['klasse'] == 'Junior Kvinner')
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in jk['podium']),
+            [('Bronse', 'Eline Melkild Aalmo'),
+             ('Gull', 'Ane Bjørkås Torgersen'),
+             ('Sølv', 'Tiril Fredrikke Schuller')])
+
+
+class ParsePlainNoFinpistol2025Finale(unittest.TestCase):
+    """The Finpistol-NM 2025 print: two finale sections (Kvinner and
+    Junior Kvinner), both with ' - ' series separators. The Kvinner
+    finale prints 'Mysen PL' where the qual table prints 'Mysen
+    Pistollag' — matched by the name-only fallback."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-finpistol-2025.pdf'))
+
+    def test_kvinner_finale_medals_override_qualification_pos(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')
+        by_pos = {r['pos']: r for r in kvinner['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Bronse',
+                         'Sønsterud Haugen qual pos 1 won Bronse')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Ann Helen Aune',
+                         'finale printed Mysen PL; name-only fallback '
+                         'matched the qual Mysen Pistollag')
+        self.assertEqual(by_pos[3]['medal'], 'Gull')
+        self.assertEqual(by_pos[3]['name'], 'Mariell Olsen Vestnes')
+
+    def test_junior_kvinner_finale_medals_override_qualification_pos(self):
+        jk = find_class(self.detail, 'Finpistol', 'Junior Kvinner')
+        by_pos = {r['pos']: r for r in jk['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Sølv',
+                         'Aalmo qual pos 1 won Sølv in finale')
+        self.assertEqual(by_pos[2]['medal'], 'Gull')
+        self.assertEqual(by_pos[2]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(by_pos[3]['medal'], 'Bronse')
+        self.assertEqual(by_pos[3]['name'], 'Elida Elisabeth Schmid')
+
+    def test_menn_in_table_medals_untouched(self):
+        menn = find_class(self.detail, 'Finpistol', 'Menn')
+        by_pos = {r['pos']: r for r in menn['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+
+    def test_mestere_index_podiums_from_finale(self):
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        kvinner = next(s for s in sections['nm']
+                       if s['klasse'] == 'Kvinner')
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in kvinner['podium']),
+            [('Bronse', 'Gunn Heidi Sønsterud Haugen'),
+             ('Gull', 'Mariell Olsen Vestnes'),
+             ('Sølv', 'Ann Helen Aune')])
+        jk = next(s for s in sections['nm']
+                  if s['klasse'] == 'Junior Kvinner')
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in jk['podium']),
+            [('Bronse', 'Elida Elisabeth Schmid'),
+             ('Gull', 'Ane Bjørkås Torgersen'),
+             ('Sølv', 'Eline Melkild Aalmo')])
 
 
 class ParsePlainNoStatusRows(unittest.TestCase):
