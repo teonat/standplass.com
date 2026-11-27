@@ -843,15 +843,16 @@ class ParsePlainNoMarkedIx(unittest.TestCase):
         self.assertNotIn('ix', letter_only, 'the row prints no ix at all')
         self.assertNotIn('premie', letter_only)
 
-    def test_finale_marker_is_dropped(self):
+    def test_finale_marker_is_captured(self):
         row = find_row(self.detail, 'Fin- og grovpistol', 'E', 'Johnny Jenssen')
         self.assertEqual(row['club'], 'Mo Pk')
         self.assertEqual(row['ix'], 13)
         self.assertEqual(row['sum'], 556)
         self.assertEqual(row['premie'], 714)
+        self.assertTrue(row['finale'],
+                        'the trailing Finale word is a marker, not a column')
         self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
-                                    'ix', 'sum', 'premie'},
-                         'the trailing Finale word is a marker, not a column')
+                                   'ix', 'sum', 'premie', 'finale'})
 
     def test_spaced_plusnum_premie(self):
         # the 2024 NM prints space the plusnum out ('432 + 220')
@@ -1061,10 +1062,12 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
         self.assertEqual(row['sum'], 560)
         self.assertEqual(row['premie'], 934, '822+112 prints as its sum')
         self.assertEqual(row['medal'], 'Gull')
+        self.assertTrue(row['finale'], 'the row prints the Finale marker')
         self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
-                                    'ix', 'sum', 'premie', 'medal'},
+                                    'ix', 'sum', 'premie', 'medal',
+                                    'finale'},
                          'no stray keys — medal is the finale stamp, '
-                         'no Finale key leaks')
+                         'finale is the qualification marker')
 
     def test_apen_row_12(self):
         row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Roar Hembre')
@@ -1172,6 +1175,52 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
                        'Ingunn Marie Engelsen')
         self.assertEqual(row['pos'], 1)
         self.assertEqual(row['medal'], 'Gull')
+
+    def test_finale_overlay_classes_and_rounds(self):
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Åpen', ['Finaleskyting']),
+             ('Junior', ['Finaleserie'])])
+
+    def test_finale_overlay_apen_rows(self):
+        # the '(so)' marker prints standalone after the sum ('20 (so)
+        # Gull') — not a series digit; names given-first here
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Pål Hembre', 'club': 'Bærum Pk',
+            'series': [[1, None], [3, None], [2, None], [4, None],
+                       [4, None], [1, None], [3, None], [2, None]],
+            'sum': 20, 'medal': 'Gull'})
+        self.assertEqual(rows[1]['name'], 'Mattis Czternasty Hembre')
+        self.assertEqual(rows[1]['sum'], 20)
+        self.assertEqual(rows[1]['medal'], 'Sølv')
+        self.assertEqual(rows[2]['name'], 'Lasse Hovd')
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(len(rows), 6)
+
+    def test_finale_overlay_junior_rows(self):
+        rows = self.detail['finale'][1]['rounds'][0]['rows']
+        self.assertEqual(rows[0]['name'], 'Hans Wang Nøstvold')
+        self.assertEqual(rows[0]['club'], 'Tromsø Pk')
+        self.assertEqual(rows[0]['sum'], 16)
+        self.assertEqual(rows[0]['medal'], 'Gull')
+        self.assertEqual(rows[4]['name'], 'Tim Leo Czternasty Hembre')
+        self.assertEqual(rows[4]['sum'], 3)
+        self.assertEqual(rows[5]['name'], 'Sondre Risan Haltvik')
+        self.assertEqual(rows[5]['series'],
+                         [[1, None], [1, None], [0, None], [0, None],
+                          [0, None], [0, None], [0, None], [0, None]])
+        self.assertEqual(len(rows), 6)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual([r['pos'] for r in apen if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')['rows']
+        self.assertEqual([r['pos'] for r in junior if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
 
     def test_mestere_index_nm_sections_from_finale(self):
         # _classify podiums = the finale's three, not qualification's;
@@ -1283,6 +1332,58 @@ class ParsePlainNoSilhuett2023Finale(unittest.TestCase):
         self.assertNotIn(24, [r['sum'] for r in apen])
         self.assertNotIn(19, [r['sum'] for r in apen])
 
+    def test_finale_overlay_classes_and_rounds(self):
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Åpen', ['Finaleskyting']),
+             ('Junior', ['Finaleserie'])])
+
+    def test_finale_overlay_apen_rows(self):
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Runar Magnussen', 'club': 'Sola PK',
+            'series': [[4, None], [4, None], [4, None], [1, None],
+                       [3, None], [3, None], [4, None], [1, None]],
+            'sum': 24, 'medal': 'Gull'})
+        # the '(so)' marker fuses into a series digit ('3(so)') that
+        # counts toward the sum
+        self.assertEqual(rows[2], {
+            'name': 'Pål Hembre', 'club': 'Bærum PK',
+            'series': [[2, None], [2, None], [1, None], [3, None],
+                       [3, None], [3, None], [1, None]],
+            'sum': 15, 'medal': 'Bronse'})
+        # 4th place onward carry no medal key
+        self.assertEqual(rows[3]['name'], 'Ludvik Hembre')
+        self.assertEqual(rows[3]['sum'], 14)
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(rows[5]['name'], 'Kjell Jomar Heltne')
+        self.assertEqual(rows[5]['series'],
+                         [[2, None], [1, None], [1, None], [1, None]])
+        self.assertEqual(len(rows), 6)
+
+    def test_finale_overlay_junior_rows(self):
+        rows = self.detail['finale'][1]['rounds'][0]['rows']
+        self.assertEqual(rows[0]['name'], 'Kristoffer Helgøy Henriksen')
+        self.assertEqual(rows[0]['sum'], 9)
+        self.assertEqual(rows[0]['medal'], 'Gull')
+        self.assertEqual(rows[2]['name'], 'Even Lien Akre')
+        self.assertEqual(rows[2]['club'], 'Hafrsfjord PK')
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        self.assertEqual(rows[5]['name'], 'Malin Vik')
+        self.assertEqual(rows[5]['sum'], 2)
+        self.assertEqual(len(rows), 6)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        # the Åpen/Junior tables print a trailing 'Finale' word on the
+        # 6 finalists each — captured as finale: True
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual([r['pos'] for r in apen if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')['rows']
+        self.assertEqual([r['pos'] for r in junior if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
+
     def test_mestere_index_nm_sections_from_finale(self):
         sections, _ = _classify(self.detail, {
             'competitionTypeName': 'Norgesmesterskap', 'results': []})
@@ -1366,6 +1467,60 @@ class ParsePlainNoSilhuett2025Finale(unittest.TestCase):
         self.assertNotIn(23, [r['sum'] for r in apen])
         self.assertNotIn(17, [r['sum'] for r in apen])
 
+    def test_finale_overlay_classes_and_rounds(self):
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Åpen', ['Finaleskyting']),
+             ('Junior', ['Finaleserie'])])
+
+    def test_finale_overlay_apen_rows(self):
+        # surname-first finale rows flip to given-first; the orphan
+        # '(so)' digit lines (extraction splits them off) leave rows
+        # whose digits cannot sum to the printed total — the series is
+        # omitted there rather than shown incomplete
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Ole-Harald Aas', 'club': 'Bærum PK',
+            'series': [[4, None], [4, None], [2, None], [3, None],
+                       [1, None], [3, None], [3, None], [3, None]],
+            'sum': 23, 'medal': 'Gull'})
+        self.assertEqual(rows[2]['name'], 'Runar Magnussen')
+        self.assertEqual(rows[2]['sum'], 14)
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        self.assertNotIn('series', rows[2],
+                         'the stranded-(so) row omits its series')
+        self.assertEqual(rows[4]['name'], 'Pål Hembre')
+        self.assertEqual(rows[4]['sum'], 10)
+        self.assertNotIn('series', rows[4])
+        self.assertEqual(rows[3]['name'], 'Håvard Hoff')
+        self.assertEqual(rows[3]['series'],
+                         [[3, None], [1, None], [2, None], [3, None],
+                          [2, None], [0, None]])
+        self.assertEqual(len(rows), 6)
+
+    def test_finale_overlay_junior_rows(self):
+        rows = self.detail['finale'][1]['rounds'][0]['rows']
+        self.assertEqual(rows[0]['name'], 'Even Lien Akre')
+        self.assertEqual(rows[0]['sum'], 19)
+        self.assertEqual(rows[0]['medal'], 'Gull')
+        self.assertEqual(rows[1]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(rows[1]['medal'], 'Sølv')
+        self.assertEqual(rows[3]['name'], 'Tim Leo Czternasty Hembre')
+        self.assertEqual(rows[3]['sum'], 8)
+        self.assertNotIn('series', rows[4], 'Haltvik stranded-(so) row')
+        self.assertNotIn('series', rows[5], 'Sandnes stranded-(so) row')
+        self.assertEqual(rows[5]['sum'], 4)
+        self.assertEqual(len(rows), 6)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual([r['pos'] for r in apen if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')['rows']
+        self.assertEqual([r['pos'] for r in junior if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6])
+
     def test_mestere_index_nm_sections_from_finale(self):
         sections, _ = _classify(self.detail, {
             'competitionTypeName': 'Norgesmesterskap', 'results': []})
@@ -1426,6 +1581,35 @@ class ParsePlainNoFinpistol2023Finale(unittest.TestCase):
         menn = find_class(self.detail, 'Finpistol', 'Menn')
         by_pos = {r['pos']: r for r in menn['rows'] if r.get('pos')}
         self.assertEqual(by_pos[1]['medal'], 'Gull')
+
+    def test_finale_overlay(self):
+        # only Kvinner has a finale section; its rows print the series
+        # dash-separated ('3 - 2 - 2 - …')
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Kvinner', ['Finaleskyting'])])
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Mariell Olsen Vestnes', 'club': 'Finnsnes PK',
+            'series': [[3, None], [2, None], [2, None], [4, None],
+                       [4, None], [4, None], [3, None], [4, None],
+                       [2, None], [2, None]],
+            'sum': 30, 'medal': 'Gull'})
+        self.assertEqual(rows[2]['name'], 'Gunn Heidi Sønsterud Haugen')
+        self.assertEqual(rows[2]['club'], 'Numedal SSK')
+        self.assertEqual(rows[2]['sum'], 19)
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(rows[7]['name'], 'Astrid Klara Fagerstrom Mjøen')
+        self.assertEqual(rows[7]['series'],
+                         [[1, None], [1, None], [2, None], [0, None]])
+        self.assertEqual(len(rows), 8)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')['rows']
+        self.assertEqual([r['pos'] for r in kvinner if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6, 7, 8])
 
     def test_mestere_index_kvinner_podium_from_finale(self):
         sections, _ = _classify(self.detail, {
@@ -1503,6 +1687,53 @@ class ParsePlainNoFinpistol2024Finale(unittest.TestCase):
              ('Gull', 'Ane Bjørkås Torgersen'),
              ('Sølv', 'Tiril Fredrikke Schuller')])
 
+    def test_finale_overlay(self):
+        # two finale classes; the Kvinner section prints a stray
+        # column-header line ('1 2 3 4 5 6 7 8 9 10 Sum') that is not a
+        # row, and the Junior Kvinner header carries the enumeration
+        # fused on ('Finaleskyting klasse Junior Kvinner 1 2 … Sum')
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Kvinner', ['Finaleskyting']),
+             ('Junior Kvinner', ['Finaleskyting'])])
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Mariell Olsen Vestnes', 'club': 'Finnsnes Pk',
+            'series': [[4, None], [0, None], [2, None], [3, None],
+                       [3, None], [3, None], [5, None], [3, None],
+                       [3, None], [2, None]],
+            'sum': 28, 'medal': 'Gull'})
+        # the fused '(so)' digit ('2(so)') counts toward the sum
+        self.assertEqual(rows[3]['name'], 'Reidun Ann Støle')
+        self.assertEqual(rows[3]['series'],
+                         [[3, None], [3, None], [1, None], [1, None],
+                          [2, None], [3, None], [1, None], [2, None]])
+        self.assertEqual(rows[3]['sum'], 16)
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(len(rows), 8)
+        # long-form club names as printed
+        jk = self.detail['finale'][1]['rounds'][0]['rows']
+        self.assertEqual(jk[0], {
+            'name': 'Ane Bjørkås Torgersen', 'club': 'Sola Pistolklubb',
+            'series': [[3, None], [1, None], [3, None], [2, None],
+                       [3, None], [5, None], [2, None], [4, None],
+                       [3, None], [4, None]],
+            'sum': 30, 'medal': 'Gull'})
+        self.assertEqual(jk[1]['club'], 'Porsgrunn Pistolklubb')
+        self.assertEqual(jk[3]['name'], 'Emmeline Bryhn')
+        self.assertEqual(jk[3]['sum'], 13)
+        self.assertEqual(len(jk), 4)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')['rows']
+        self.assertEqual([r['pos'] for r in kvinner if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6, 7, 8])
+        jk = find_class(self.detail, 'Finpistol',
+                        'Junior Kvinner')['rows']
+        self.assertEqual([r['pos'] for r in jk if r.get('finale')],
+                         [1, 2, 3, 4])
+
 
 class ParsePlainNoFinpistol2025Finale(unittest.TestCase):
     """The Finpistol-NM 2025 print: two finale sections (Kvinner and
@@ -1542,6 +1773,47 @@ class ParsePlainNoFinpistol2025Finale(unittest.TestCase):
         by_pos = {r['pos']: r for r in menn['rows'] if r.get('pos')}
         self.assertEqual(by_pos[1]['medal'], 'Gull')
 
+    def test_finale_overlay(self):
+        # both sections dash-separated; the page footer ('NM 2025
+        # Finpistol') inside the section is not a row
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Kvinner', ['Finaleskyting']),
+             ('Junior Kvinner', ['Finaleskyting'])])
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Mariell Olsen Vestnes', 'club': 'Finnsnes PK',
+            'series': [[3, None], [2, None], [3, None], [2, None],
+                       [3, None], [1, None], [2, None], [1, None],
+                       [2, None], [4, None]],
+            'sum': 23, 'medal': 'Gull'})
+        self.assertEqual(rows[1]['name'], 'Ann Helen Aune')
+        self.assertEqual(rows[1]['club'], 'Mysen PL')
+        self.assertEqual(rows[1]['sum'], 20)
+        self.assertEqual(rows[1]['medal'], 'Sølv')
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(rows[7]['name'], 'Ann-Elin Bjørnsen')
+        self.assertEqual(rows[7]['series'],
+                         [[0, None], [4, None], [0, None], [0, None]])
+        self.assertEqual(len(rows), 8)
+        jk = self.detail['finale'][1]['rounds'][0]['rows']
+        self.assertEqual(jk[0]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(jk[0]['sum'], 29)
+        self.assertEqual(jk[0]['medal'], 'Gull')
+        self.assertEqual(jk[3]['name'], 'Lise Mae Alvero Sandnes')
+        self.assertEqual(jk[3]['sum'], 8)
+        self.assertEqual(len(jk), 4)
+
+    def test_qualification_rows_carry_finale_marker(self):
+        kvinner = find_class(self.detail, 'Finpistol', 'Kvinner')['rows']
+        self.assertEqual([r['pos'] for r in kvinner if r.get('finale')],
+                         [1, 2, 3, 4, 5, 6, 7, 8])
+        jk = find_class(self.detail, 'Finpistol',
+                        'Junior Kvinner')['rows']
+        self.assertEqual([r['pos'] for r in jk if r.get('finale')],
+                         [1, 2, 3, 4])
+
     def test_mestere_index_podiums_from_finale(self):
         sections, _ = _classify(self.detail, {
             'competitionTypeName': 'Norgesmesterskap', 'results': []})
@@ -1559,6 +1831,21 @@ class ParsePlainNoFinpistol2025Finale(unittest.TestCase):
             [('Bronse', 'Elida Elisabeth Schmid'),
              ('Gull', 'Ane Bjørkås Torgersen'),
              ('Sølv', 'Eline Melkild Aalmo')])
+
+
+class FinaleOverlayNegativePins(unittest.TestCase):
+    """Files without finale furniture carry no finale key — a detail
+    without the overlay renders exactly as before it existed, and no
+    øvelse row gains finale-only keys."""
+
+    def test_plain_no_without_finale_sections(self):
+        for name in ('plain-no.pdf', 'plain-no-nm.pdf'):
+            self.assertNotIn('finale',
+                             parse_plain_no(fixture_text(name)), name)
+
+    def test_leon_without_finale_sections(self):
+        self.assertNotIn('finale',
+                         parse_leon(fixture_text('leon-fgmrs.pdf')))
 
 
 class ParsePlainNoStatusRows(unittest.TestCase):
@@ -2864,6 +3151,130 @@ class ParseLeonNmSilhuettpistol(unittest.TestCase):
              ('Sølv', 'Even Lien Akre')])
         self.assertEqual(len(junior['podium']), 3,
                          'no duplicate Gull from pos-1 Nøstvold')
+
+
+class ParseLeonNmFinaleOverlay(unittest.TestCase):
+    """The finale overlay for the NM Silhuettpistol 2022 print: the
+    Finalerunde semifinals and the Medaljematch captured as a
+    class-scoped display overlay (viewer-fidelity ruling 2026-11-27) —
+    a modal viewer sees the machinery behind the stamped medals.
+    Finalerunde rows are St.pl-led with a trailing 'Q' marking
+    Medaljematch advancement; the Åpen tables print ragged scoring
+    columns (E-columns beside the scored ones), so the series is
+    captured as printed with the printed sum — no arithmetic guard.
+    The Resultatliste's trailing Q1/Q2 tokens (dropped today) become
+    ``finale: True`` on the qualification rows."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_leon(fixture_text('leon-nm-2022.pdf'))
+
+    def test_overlay_classes_and_rounds(self):
+        self.assertEqual(
+            [(e['klasse'], [rd['navn'] for rd in e['rounds']])
+             for e in self.detail['finale']],
+            [('Åpen', ['Finalerunde 1. lag', 'Finalerunde 2. lag',
+                       'Medaljematch']),
+             ('Junior', ['Finalerunde 1. lag', 'Finalerunde 2. lag',
+                         'Medaljematch'])])
+
+    def test_apen_finalerunde_1_lag_rows(self):
+        rows = self.detail['finale'][0]['rounds'][0]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Ole-Harald Aas', 'club': 'Bærum PK',
+            'series': [[1, None], [1, None], [3, None], [4, None]],
+            'sum': 9, 'q': True})
+        # Ludvik's row prints five scoring digits (an E-column value
+        # beside the four scored ones) with sum 8 — captured as printed
+        self.assertEqual(rows[1], {
+            'name': 'Ludvik Czternasty Hembre', 'club': 'Bærum PK',
+            'series': [[2, None], [4, None], [0, None], [2, None],
+                       [2, None]],
+            'sum': 8, 'q': True})
+        # Eirik and Hoff did not advance — no q key
+        self.assertEqual(rows[2]['name'], 'Eirik Sjemmedal Ekeberg')
+        self.assertEqual(rows[2]['sum'], 8)
+        self.assertNotIn('q', rows[2])
+        self.assertEqual(rows[3]['name'], 'Håvard Hoff')
+        self.assertEqual(rows[3]['club'], 'Ørland SS')
+        self.assertNotIn('q', rows[3])
+        self.assertEqual(len(rows), 4)
+
+    def test_apen_finalerunde_2_lag_rows(self):
+        rows = self.detail['finale'][0]['rounds'][1]['rows']
+        self.assertEqual(rows[1], {
+            'name': 'Johnny Jenssen', 'club': 'Mo PK',
+            'series': [[3, None], [2, None], [1, None], [3, None]],
+            'sum': 9, 'q': True})
+        self.assertEqual(rows[3]['name'], 'Mattis Czternasty Hembre')
+        self.assertEqual(rows[3]['q'], True)
+        self.assertNotIn('q', rows[0])
+        self.assertNotIn('q', rows[2])
+        self.assertEqual(len(rows), 4)
+
+    def test_apen_medaljematch_rows(self):
+        rows = self.detail['finale'][0]['rounds'][2]['rows']
+        self.assertEqual(rows[0], {
+            'name': 'Ole-Harald Aas', 'club': 'Bærum PK',
+            'series': [[4, None], [2, None], [3, None], [2, None],
+                       [4, None], [3, None], [3, None], [1, None]],
+            'sum': 22, 'medal': 'Gull'})
+        self.assertEqual(rows[1]['medal'], 'Sølv')
+        self.assertEqual(rows[1]['sum'], 19)
+        # Ludvik's row: seven printed digits, printed sum 12 (an
+        # E-column value among them) — as printed, no guard
+        self.assertEqual(rows[2]['series'], [
+            [3, None], [0, None], [2, None], [2, None], [2, None],
+            [1, None], [4, None]])
+        self.assertEqual(rows[2]['sum'], 12)
+        self.assertEqual(rows[2]['medal'], 'Bronse')
+        # the 4th finalist carries no medal
+        self.assertEqual(rows[3]['name'], 'Mattis Czternasty Hembre')
+        self.assertEqual(rows[3]['sum'], 7)
+        self.assertNotIn('medal', rows[3])
+        self.assertEqual(len(rows), 4)
+
+    def test_junior_rounds(self):
+        junior = self.detail['finale'][1]
+        r1 = junior['rounds'][0]['rows']
+        self.assertEqual(r1[0], {
+            'name': 'Hans Wang Nøstvold', 'club': 'Tromsø PK',
+            'series': [[1, None], [2, None], [2, None], [1, None]],
+            'sum': 6, 'q': True})
+        self.assertEqual(r1[1]['name'], 'Tobias Skaarstad')
+        self.assertEqual(r1[1]['q'], True)
+        self.assertNotIn('q', r1[2])
+        self.assertEqual(r1[3]['club'], 'Mysen PL')
+        match = junior['rounds'][2]['rows']
+        self.assertEqual(match[0], {
+            'name': 'Ane Bjørkås Torgersen', 'club': 'Sola PK',
+            'series': [[2, None], [2, None], [2, None], [2, None],
+                       [2, None], [2, None], [2, None], [1, None]],
+            'sum': 15, 'medal': 'Gull'})
+        self.assertEqual(match[1]['medal'], 'Sølv')
+        # Tobias's Bronse row prints six digits summing to 4
+        self.assertEqual(match[2]['sum'], 4)
+        self.assertEqual(match[2]['medal'], 'Bronse')
+        self.assertNotIn('medal', match[3])
+
+    def test_qualification_rows_carry_finale_marker(self):
+        # the Resultatliste 'Finale' column prints Q1/Q2 on the 8
+        # qualifiers — captured as finale: True; rows 9+ print nothing
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual([r['pos'] for r in apen if r.get('finale')],
+                         list(range(1, 9)))
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')['rows']
+        self.assertEqual([r['pos'] for r in junior if r.get('finale')],
+                         list(range(1, 9)))
+
+    def test_finale_rows_stay_out_of_row_lists(self):
+        # the finale sums (2-22) never appear as Resultatliste sums
+        # (428+), and no row-list row carries the q marker
+        for o in self.detail['ovelser']:
+            for c in o['classes']:
+                for r in c['rows']:
+                    self.assertNotIn('q', r)
+                    self.assertGreaterEqual(r['sum'], 428, r['name'])
 
 
 class ParseMegalink(unittest.TestCase):

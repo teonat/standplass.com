@@ -115,23 +115,27 @@ def parse_result(pdf):
 # <X>' øvelser (the mestere index routes that prefix into nmLag),
 # created lazily so a section whose lines match no team grammar
 # attaches nothing. 'Finaleskyting'/'Finaleserie' sections re-list
-# main-table people with finale-only sums and are skipped whole.
+# main-table people with finale-only sums — they stay out of the row
+# lists (skipped whole) but are captured into the finale overlay (the
+# viewer-fidelity ruling: the modal shows the finale machinery).
 _PLAINNO_KLASSE = re.compile(r'^Klasse\s+(.+)$')
 _PLAINNO_LAG = re.compile(r'^Lagskyting\s+[Kk]lasse\s+(.+)$')
 _PLAINNO_FINALE = re.compile(r'^Final')
 # 'Finaleskyting klasse Åpen' / 'Finaleserie klasse Junior Sum' /
 # 'Finaleskyting klasse Åpen ______________' / 'Finaleskyting klasse
-# Junior Kvinner 1 2 3 4 5 6 7 8 9 10 Sum' — the class is everything
-# after 'klasse', cut free of column-enumeration words and stranded
-# column names by _plainno_klasse_name (the same cut the Klasse lines
-# get). Single-token ('Kvinner') and multi-token ('Junior Kvinner')
-# class names both survive; 'Junior Sum' yields 'Junior' (Sum is a
+# Junior Kvinner 1 2 3 4 5 6 7 8 9 10 Sum' — group 1 is the round
+# navn ('Finaleskyting'/'Finaleserie'), group 2 the class, cut free of
+# column-enumeration words and stranded column names by
+# _plainno_klasse_name (the same cut the Klasse lines get).
+# Single-token ('Kvinner') and multi-token ('Junior Kvinner') class
+# names both survive; 'Junior Sum' yields 'Junior' (Sum is a
 # column-name remnant to strip).
-_PLAINNO_FINALE_KLASSE = re.compile(r'^Final\w*\s+klasse\s+(.+)$')
+_PLAINNO_FINALE_KLASSE = re.compile(r'^(Final\w*)\s+klasse\s+(.+)$')
 # the standalone '(so)' marker trailing a finale row's sum (2024);
 # 2023 fuses it into a series digit ('3(so)') — handled by not
 # matching as a pure digit during the name/club split.
 _PLAINNO_FINALE_SO = re.compile(r'^\(so\)$')
+_PLAINNO_FINALE_SO_FUSED = re.compile(r'^(\d+)\(so\)$')
 _PLAINNO_ROW = re.compile(
     r'^(?P<pos>\d+)\s+(?P<region>.+?)\s+'
     r'(?P<cells>(?:\d+\s+\d+x,\s+)+)(?P<sum>\d+)\s+(?P<ix>\d+)x$'
@@ -176,10 +180,15 @@ def parse_plain_no(text):
     # medals (owner ruling) — their rows are sum-only re-lists that
     # never enter the row lists, but the printed Gull/Sølv/Bronse are
     # stamped on the matching qualification rows after the loop (the
-    # Task 7 leon pattern). 'finale_class' is set by the finale header;
-    # 'finale_medals' collects (class, name, club, medal) per row.
+    # Task 7 leon pattern), and every row is captured into the finale
+    # overlay (the viewer-fidelity ruling: a modal viewer sees the
+    # finale machinery behind the medals). 'finale_entry' is the
+    # overlay class entry the current section feeds; 'finale_medals'
+    # collects (class, name, club, medal) per medal row.
     finale_class = None
+    finale_entry = None
     finale_medals = []
+    finale_overlay = []
     for line in text.split('\n'):
         line = line.strip()
         if not line:
@@ -188,7 +197,12 @@ def parse_plain_no(text):
         if finale_header:
             skipping = True
             current = lag = None
-            finale_class = _plainno_klasse_name(finale_header.group(1))
+            finale_class = _plainno_klasse_name(finale_header.group(2))
+            finale_entry = {
+                'klasse': finale_class,
+                'rounds': [{'navn': finale_header.group(1), 'rows': []}],
+            }
+            finale_overlay.append(finale_entry)
             continue
         if _PLAINNO_FINALE.match(line):
             # a 'Finalerunde' or other finale line without a klasse —
@@ -196,16 +210,21 @@ def parse_plain_no(text):
             skipping = True
             current = lag = None
             finale_class = None
+            finale_entry = None
             continue
         if skipping and not _PLAINNO_KLASSE.match(line):
-            if finale_class is not None:
-                medal = _parse_plainno_finale_medal_row(line)
-                if medal is not None:
-                    finale_medals.append(
-                        (finale_class, medal[0], medal[1], medal[2]))
+            if finale_entry is not None:
+                row = _parse_plainno_finale_row(line)
+                if row is not None:
+                    finale_entry['rounds'][0]['rows'].append(row)
+                    if row.get('medal'):
+                        finale_medals.append(
+                            (finale_class, row['name'],
+                             row.get('club'), row['medal']))
             continue
         skipping = False
         finale_class = None
+        finale_entry = None
         klasse = _PLAINNO_KLASSE.match(line)
         if klasse:
             current = {'klasse': _plainno_klasse_name(klasse.group(1)),
@@ -237,6 +256,10 @@ def parse_plain_no(text):
     _stamp_plainno_finale_medals([ovelse] + lag_ovelser, finale_medals)
     detail['ovelser'] = (
         [ovelse] if ovelse['classes'] else []) + lag_ovelser
+    finale_overlay = [e for e in finale_overlay
+                      if any(rd['rows'] for rd in e['rounds'])]
+    if finale_overlay:
+        detail['finale'] = finale_overlay
     return detail
 
 
@@ -364,8 +387,10 @@ def _parse_plain_no_bare_row(line):
     status = _status_token(rest[-1]) if rest else None
     if status:
         rest = rest[:-1]
+    finale = False
     if rest and rest[-1] == 'Finale':
         rest = rest[:-1]  # a finale-qualification marker, not data
+        finale = True
     if not rest:
         return None
     start = next((i for i, t in enumerate(rest) if t.isdigit()), None)
@@ -373,6 +398,10 @@ def _parse_plain_no_bare_row(line):
     row = _plainno_person(pos, region, medal)
     if row is None:
         return None
+    if finale:
+        # the trailing 'Finale' word marks finale qualification — the
+        # modal's Finale badge (viewer-fidelity ruling)
+        row['finale'] = True
     parsed = _plainno_tail(rest[start:]) if start is not None else None
     if parsed is None:
         if not status:
@@ -522,46 +551,69 @@ def _plainno_status_line(line):
     return row
 
 
-def _parse_plainno_finale_medal_row(line):
-    """Parse one silhuett-NM finale medal row → (name, club, medal).
+def _parse_plainno_finale_row(line):
+    """Parse one plain-NO finale row → {name, club, series?, sum,
+    medal?} (None for non-row lines).
 
-    The finale sections ('Finaleskyting klasse Åpen' /
-    'Finaleserie klasse Junior Sum') print the official NM medals
-    (owner ruling): '<pos> <name> <club> <series…> <sum> [<so>] <medal>'.
-    Names are given-first in 2023/2024, surname-first in 2025 (flipped
-    per the megalink rule). The '(so)' marker prints standalone in
-    2024 ('20 (so) Gull'), fused into a series digit in 2023
-    ('3(so)'), and on its own line in 2025 (extraction splits the pos
-    and the marker off — those orphan lines don't reach the medal
-    tail, so they parse as non-rows). Returns None for non-medaling
-    rows (4th place onward) and non-row lines.
+    The finale sections ('Finaleskyting klasse Åpen' / 'Finaleserie
+    klasse Junior Sum') print the official NM medals (owner ruling):
+    '<pos> <name> <club> <series…> <sum> [<so>] [<medal>]'. Names are
+    given-first in 2023/2024, surname-first in 2025 (flipped per the
+    megalink rule). The '(so)' marker prints standalone in 2024 ('20
+    (so) Gull'), fused into a series digit in 2023 ('3(so)', which
+    counts toward the sum), and on its own line in 2025 — extraction
+    splits the pos and the marker off, and the row's own digits then
+    cannot sum to the printed total; those rows keep their sum but
+    omit the series (a series that cannot verify is not shown
+    incomplete — the arithmetic-guard house rule, never a guess). The
+    Finpistol prints space the series as '3 - 2 - 2' dashes. Orphan
+    lines ('2', '(so)') and column headers ('1 2 3 4 5 6 7 8 9 10
+    Sum') parse as non-rows.
     """
     tokens = line.split()
     if len(tokens) < 4 or not tokens[0].isdigit():
         return None
-    if tokens[-1] not in _MEDALS:
+    medal = None
+    if tokens[-1] in _MEDALS:
+        medal = tokens[-1]
+        tokens = tokens[:-1]
+    while tokens and _PLAINNO_FINALE_SO.match(tokens[-1]):
+        tokens = tokens[:-1]  # a standalone '(so)' after the sum (2024)
+    if len(tokens) < 3 or not tokens[-1].isdigit():
         return None
-    medal = tokens[-1]
+    sum_val = int(tokens[-1])
     body = tokens[1:-1]
-    # strip a standalone '(so)' marker (2024) sitting before the medal
-    if body and _PLAINNO_FINALE_SO.match(body[-1]):
-        body = body[:-1]
-    if not body:
-        return None
-    # the name/club region is everything before the first pure-digit
-    # series cell; a fused '3(so)' digit stays in the series region
-    # (it carries a digit but is not a clean int — handled below)
-    start = None
-    for i, t in enumerate(body):
-        if t.isdigit():
-            start = i
-            break
+    # the name/club region ends at the first series digit — pure or
+    # fused with '(so)' ('3(so)' carries a digit but is not a clean
+    # int, so it must count as the region's end too when it leads)
+    start = next((i for i, t in enumerate(body)
+                  if t.isdigit() or _PLAINNO_FINALE_SO_FUSED.match(t)),
+                 None)
     if start is None or start < 1:
         return None
+    values = []
+    for t in body[start:]:
+        if t == '-':
+            continue  # the Finpistol dash-separated series
+        fused = _PLAINNO_FINALE_SO_FUSED.match(t)
+        if fused:
+            values.append(int(fused.group(1)))
+        elif t.isdigit():
+            values.append(int(t))
+        else:
+            return None  # junk in the series region — not a row
     name, club = _split_name_club(body[:start])
     if not name:
         return None
-    return _flip_surname_first(name), club, medal
+    row = {'name': _flip_surname_first(name)}
+    if club:
+        row['club'] = club
+    if sum(values) == sum_val:
+        row['series'] = [[v, None] for v in values]
+    row['sum'] = sum_val
+    if medal:
+        row['medal'] = medal
+    return row
 
 
 def _stamp_plainno_finale_medals(ovelser, finale_medals):
@@ -1804,8 +1856,12 @@ _LEON_RESULTATLISTE_TITLE = re.compile(
 _LEON_RESULTATLISTE_IX = re.compile(r'^(\d+)x$')
 # NM finale furniture: 'Klasse Åpen' marks the finale section's class;
 # 'Medaljematch' starts the medal table; 'Finalerunde …' starts a
-# semifinal (not parsed — intermediate machinery).
+# semifinal. Both feed the finale overlay (rows captured as printed)
+# and the medal stamping (Medaljematch medals only).
 _LEON_KLASSE = re.compile(r'^Klasse\s+(\S+)$')
+# the Resultatliste 'Finale' column prints Q1/Q2 (the Finalerunde lag
+# split) on the qualifiers
+_LEON_FINALE_Q = re.compile(r'^Q\d$')
 
 
 def parse_leon(text):
@@ -1841,10 +1897,16 @@ def parse_leon(text):
     # NM finale state: 'Klasse <class>' in the Finale section sets the
     # class context; 'Medaljematch' starts the medal table whose
     # Gull/Sølv/Bronse are the official NM medals (stamped on the
-    # matching Resultatliste rows after the loop).
+    # matching Resultatliste rows after the loop). The Finalerunde
+    # semifinals and the Medaljematch are also captured into the
+    # finale overlay (the viewer-fidelity ruling: a modal viewer sees
+    # the machinery behind the medals). 'finale_round' is the overlay
+    # round the current table feeds.
     finale_class = None
     in_medaljematch = False
     medaljematch_medals = []
+    finale_round = None
+    finale_overlay = []
     for line in text.split('\n'):
         line = line.strip()
         if not line:
@@ -1853,27 +1915,39 @@ def parse_leon(text):
         if klasse_match:
             finale_class = klasse_match.group(1)
             in_medaljematch = False
+            finale_round = None
             prev = line
             continue
         if line.startswith('Finalerunde'):
             in_medaljematch = False
+            finale_round = _leon_open_finale_round(
+                finale_overlay, finale_class, line)
             prev = line
             continue
         if line.startswith('Medaljematch'):
             in_medaljematch = True
+            finale_round = _leon_open_finale_round(
+                finale_overlay, finale_class, line)
             prev = line
             continue
         rl_title = _LEON_RESULTATLISTE_TITLE.match(line)
         if rl_title:
             resultatliste_title = (rl_title.group(1), rl_title.group(2))
             in_medaljematch = False
+            finale_round = None
             prev = line
             continue
-        if in_medaljematch:
-            medal = _parse_leon_medaljematch_row(line)
-            if medal is not None:
-                medaljematch_medals.append(
-                    (finale_class, medal[0], medal[1], medal[2]))
+        if finale_round is not None or in_medaljematch:
+            # finale table rows never reach the øvelse sinks — the
+            # guard holds even when no class context opened a round
+            if finale_round is not None:
+                row = _parse_leon_finale_row(line)
+                if row is not None:
+                    finale_round['rows'].append(row)
+                    if in_medaljematch and row.get('medal'):
+                        medaljematch_medals.append(
+                            (finale_class, row['name'], row.get('club'),
+                             row['medal']))
             prev = line
             continue
         header = _LEON_HEADER.match(line)
@@ -1914,7 +1988,27 @@ def parse_leon(text):
         prev = line
     _stamp_leon_finale_medals(ovelser, medaljematch_medals)
     detail['ovelser'] = ovelser
+    finale_overlay = [e for e in finale_overlay
+                      if any(rd['rows'] for rd in e['rounds'])]
+    if finale_overlay:
+        detail['finale'] = finale_overlay
     return detail
+
+
+def _leon_open_finale_round(finale_overlay, finale_class, navn):
+    """Open the current finale class's round table, creating the
+    class entry lazily — a 'Klasse' line in a non-finale context (or a
+    round whose rows never parse) leaves no phantom overlay entry."""
+    if finale_class is None:
+        return None
+    entry = next((e for e in finale_overlay
+                  if e['klasse'] == finale_class), None)
+    if entry is None:
+        entry = {'klasse': finale_class, 'rounds': []}
+        finale_overlay.append(entry)
+    round_ = {'navn': navn, 'rows': []}
+    entry['rounds'].append(round_)
+    return round_
 
 
 def _leon_open_class(navn, klasse, by_navn, ovelser):
@@ -1974,8 +2068,10 @@ def _parse_leon_resultatliste_row(line):
     """Parse one NM Resultatliste row: 'N name club resultat series…
     sum ix [Q1|Q2] [bane]'.
 
-    No period on pos, surname-first names, ix as 'Nx' (not '(N*)'),
-    trailing qualifier (Q1/Q2) and bane (A/B/C/D) tokens dropped. The
+    No period on pos, surname-first names, ix as 'Nx' (not '(N*)').
+    The trailing qualifier (Q1/Q2 — the Finale column, captured as
+    ``finale: True``) and bane (A/B/C/D) tokens: the qualifier is
+    kept as the row's Finale marker, the bane letter dropped. The
     numeric region is 'Resultat Sum1 … SumN Total' where the series
     values sum to Total (arithmetic guard). Returns None for non-rows
     or rows whose arithmetic fails — extraction-mangled rows (a series
@@ -2019,6 +2115,11 @@ def _parse_leon_resultatliste_row(line):
     row['series'] = [[v, None] for v in series]
     row['sum'] = sum_val
     row['ix'] = ix
+    if any(_LEON_FINALE_Q.match(t) for t in tokens[ix_idx + 1:]):
+        # the Finale column prints Q1/Q2 (the Finalerunde lag split)
+        # on the 8 qualifiers — captured as a boolean marker for the
+        # modal's Finale badge
+        row['finale'] = True
     return row
 
 
@@ -2034,28 +2135,52 @@ def _flip_leon_resultatliste_name(name):
     return name
 
 
-def _parse_leon_medaljematch_row(line):
-    """Parse one Medaljematch row, extracting (name, club, medal).
+def _parse_leon_finale_row(line):
+    """Parse one leon finale row (Finalerunde/Medaljematch tables):
+    '<St.pl> <name> <club> <series…> <sum> [Q] [<medal>]'.
 
-    Rows are '<st.pl> <name> <club> <series…> <sum> [<medal>]' —
-    given-first names (no flip), st.pl is a bare digit. Returns None
-    for rows without a medal (the 4th-place finalist) and for non-row
-    lines (column headers, table headers).
+    The finale tables print ragged scoring columns — the Åpen
+    Finalerunde rows carry E-column values beside the scored ones, and
+    the Medaljematch sums over a subset of the printed digits — so the
+    series is captured as printed and the sum is the printed SUM/Poeng,
+    with no arithmetic guard: the overlay shows exactly the digits the
+    row prints. Names are given-first (no flip). 'Q' marks advancement
+    to the Medaljematch. Returns None for non-row lines (column
+    headers, table headers, dates).
     """
     tokens = line.split()
-    if not tokens or not tokens[0].isdigit():
+    if len(tokens) < 4 or not tokens[0].isdigit():
         return None
-    if tokens[-1] not in _MEDALS:
+    medal = None
+    if tokens[-1] in _MEDALS:
+        medal = tokens[-1]
+        tokens = tokens[:-1]
+    q = False
+    if tokens[-1] == 'Q':
+        q = True
+        tokens = tokens[:-1]
+    if len(tokens) < 3 or not tokens[-1].isdigit():
         return None
-    medal = tokens[-1]
     body = tokens[1:-1]
     start = next((i for i, t in enumerate(body) if t.isdigit()), None)
     if start is None or start < 1:
         return None
+    numbers = body[start:]
+    if not all(t.isdigit() for t in numbers):
+        return None
     name, club = _split_name_club(body[:start])
     if not name:
         return None
-    return name, club, medal
+    row = {'name': name}
+    if club:
+        row['club'] = club
+    row['series'] = [[int(v), None] for v in numbers]
+    row['sum'] = int(tokens[-1])
+    if q:
+        row['q'] = True
+    if medal:
+        row['medal'] = medal
+    return row
 
 
 def _stamp_leon_finale_medals(ovelser, medaljematch_medals):
