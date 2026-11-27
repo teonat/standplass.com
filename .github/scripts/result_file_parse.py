@@ -15,7 +15,7 @@ import re
 
 # Bump when parsing behavior changes: stored detail files carry the
 # version they were parsed with, and older files are re-parsed.
-PARSER_VERSION = 18
+PARSER_VERSION = 19
 
 _INRX_FOOTER = re.compile(r'inrX\s*\d+\.\d+')
 _INRX_STAMP = re.compile(r'inrX (\d+(?:\.\d+)*)')
@@ -217,7 +217,7 @@ def _split_name_club(tokens):
         low = tokens[i].lower().rstrip(',')
         if low.endswith(_CLUB_ENDINGS) or low in _CLUB_ACRONYMS:
             start = max(0, i - 1)
-            while start >= 2 and tokens[start - 1].lower() == 'og':
+            while start >= 2 and tokens[start - 1].lower() in ('og', '&'):
                 start -= 2
             while (start >= 1
                    and tokens[start - 1].lower() in _CLUB_PLACE_PREFIXES):
@@ -437,11 +437,22 @@ def _parse_lag_line(line, n_series, entry):
 
 _DATOTID_STEVNE = re.compile(r'^Stevne:\s*(.+?)\s*Maks poengsum', re.MULTILINE)
 _DATOTID_KLASSE = re.compile(r'^Klasse\s+(\S+)')
+# Field keywords that terminate the øvelse navn after 'Stevne:' on
+# lines where 'Maks poengsum' is absent (the first øvelse's Stevne
+# line is often embedded in the club address block with only
+# 'Startkontingent' on the same line).
+_DATOTID_STEVNE_FIELD = re.compile(
+    r'(?:^|\s+)(?:Maks poengsum|Startkontingent|Deltakere|Premieandel|'
+    r'Til bestemann|Bane|Stevnenummer|Stevneleder|Hjemmeside|'
+    r'Telefon|Epost|Postboks|Dato/tid|Kl\.|Arrangert)\b'
+)
 
-# The datotid generator lays names and clubs out as stacked word
-# columns beside each result row; these x0 ranges separate them.
-_DATOTID_NAME_X = (43, 102)
-_DATOTID_CLUB_X = (102, 200)
+# Label words in a Klasse header: '1', '1-2', '1-' (wrapped first half).
+_DATOTID_LABEL = re.compile(r'^\d+(-\d+)?-?$')
+# Anchor column labels whose x0s position the tail columns.
+_DATOTID_ANCHORS = ('InnerX', 'Omsk', 'Sum', 'Oppr.', 'Mrk.', 'Premie')
+# Tolerance for matching a row word to a header anchor column x0.
+_DATOTID_COL_TOL = 8
 # Name/club words sit at most two stacked lines (about 20pt) from
 # their row; class headers and page headers are 30pt+ away.
 _DATOTID_ROW_WINDOW = 25
@@ -450,107 +461,345 @@ _DATOTID_ROW_WINDOW = 25
 def parse_datotid(pdf):
     """Parse the 'Dato/tid' generator family from word coordinates.
 
-    Its text layer interleaves columns, so rows are rebuilt from word
-    positions: result rows are the lines starting with a position
-    number at the far left, names and clubs are the stacked words in
-    the two columns beside them (assigned to the nearest row), and
-    the series run carries interleaved pair subtotals which are
-    validated (a + b == subtotal) and dropped.
+    Column geometry and series grammar are derived from each Klasse
+    header's label words — including wrapped halves on adjacent
+    all-numeric lines — rather than hardcoded x-bands.  This lets one
+    parser cover every print of the family: portrait and landscape
+    layouts, pair-subtotal and flat-series øvelser, inline and stacked
+    name/club columns.  Rows are the digit-first lines that carry a
+    value at the Sum-column anchor; names and clubs are the words
+    between the pos column and the series region (inline on the row
+    line or stacked beside it within ±25 pt); and the series values
+    are the digit words in the series region minus the subtotal
+    columns identified by the header's wider-span or named labels.
+
+    Øvelse boundaries are detected from 'Stevne:' lines.  Three forms
+    exist in the corpus: clean ('Stevne: <navn> Maks poengsum: …'),
+    embedded in the club address block ('Stevne: <navn>
+    Startkontingent: …' with Maks poengsum on the next line), and
+    form-style ('Stevne: <number> 0,00' with no navn).  A Stevne line
+    that carries a real navn (letters present) and 'Maks poengsum' is
+    a full øvelse spec; one without 'Maks poengsum' is an address-block
+    hint that refines the first øvelse's navn but does not itself start
+    a new øvelse.  The form-style lines start new øvelser only when the
+    current øvelse already has classes (they appear between øvelser).
+    An øvelse created from a full-spec line but with zero classes
+    (Deltakere: 0) is kept as its own empty øvelse — the next Stevne
+    line starts a new øvelse, not a rename.
     """
     detail = {'generator': 'datotid'}
-    texts = []
-    classes = []
-    current = None
-    for page in pdf.pages:
-        texts.append(page.extract_text() or '')
+    texts = [page.extract_text() or '' for page in pdf.pages]
+    stevne = _DATOTID_STEVNE.search('\n'.join(texts))
+    fallback_navn = stevne.group(1).strip() if stevne else 'Ukjent'
+
+    ovelser = []
+    current_ovelse = None
+    current_from_full_spec = False
+    current_class = None
+    current_hdr = None
+    for pageno, page in enumerate(pdf.pages):
         words = page.extract_words(
             x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False
         )
         lines = {}
         for word in words:
             lines.setdefault(round(word['top'] / 3), []).append(word)
-        number_lines = []  # {'top', 'pos', 'tail', 'names', 'club'}
+        lines_sorted = [sorted(lines[k], key=lambda w: w['x0'])
+                        for k in sorted(lines)]
+        number_lines = []  # {'top', 'pos', 'line', 'class', 'hdr'}
         taken = set()
-        for key in sorted(lines):
-            line = sorted(lines[key], key=lambda w: w['x0'])
-            first = line[0]
-            tail = [w for w in line if w['x0'] >= 200]
-            if (
-                first['text'].isdigit()
-                and first['x0'] < 44
-                and len(tail) >= 5
-                and current is not None
-            ):
-                number_lines.append({
-                    'top': first['top'],
-                    'pos': int(first['text']),
-                    'tail': tail,
-                    # names/clubs printed inline on the row itself
-                    'names': [w for w in line
-                              if _DATOTID_NAME_X[0] <= w['x0'] < _DATOTID_NAME_X[1]],
-                    'club': [w for w in line
-                             if _DATOTID_CLUB_X[0] <= w['x0'] < _DATOTID_CLUB_X[1]],
-                    'class': current,
-                })
+        for i, line in enumerate(lines_sorted):
+            joined = ' '.join(w['text'] for w in line)
+            if 'Stevne:' in joined:
+                navn = _extract_datotid_navn(joined)
+                has_maks = 'Maks poengsum' in joined
+                if current_ovelse is None:
+                    current_ovelse = _datotid_ovelse(
+                        navn or fallback_navn, ovelser)
+                    current_from_full_spec = has_maks
+                elif (current_ovelse['classes']
+                        and navn is not None
+                        and navn == current_ovelse['navn']):
+                    # Footer repeat of the same øvelse — don't split.
+                    pass
+                elif current_ovelse['classes']:
+                    # Previous øvelse has classes — boundary (different
+                    # navn or form-style line with no navn).
+                    current_ovelse = _datotid_ovelse(
+                        navn or 'Ukjent', ovelser)
+                    current_from_full_spec = has_maks
+                    current_class = None
+                    current_hdr = None
+                elif not current_from_full_spec:
+                    # Current øvelse from an address-block hint (no
+                    # Maks poengsum) with no classes yet — refine navn.
+                    if navn:
+                        current_ovelse['navn'] = navn
+                    current_from_full_spec = has_maks
+                else:
+                    # Current øvelse from a full-spec line but no
+                    # classes (empty øvelse, e.g. Deltakere: 0) — new
+                    # øvelse.
+                    current_ovelse = _datotid_ovelse(
+                        navn or 'Ukjent', ovelser)
+                    current_from_full_spec = has_maks
+                    current_class = None
+                    current_hdr = None
                 taken.update(id(w) for w in line)
                 continue
-            joined = ' '.join(w['text'] for w in line)
             klasse = _DATOTID_KLASSE.match(joined)
-            if klasse and len(tail) >= 2:
-                if classes and classes[-1]['klasse'] == klasse.group(1):
-                    current = classes[-1]
-                else:
-                    current = {'klasse': klasse.group(1), 'rows': []}
-                    classes.append(current)
-                taken.update(id(w) for w in line)
+            if klasse:
+                hdr = _parse_datotid_header(lines_sorted, i)
+                if hdr:
+                    if current_ovelse is None:
+                        current_ovelse = _datotid_ovelse(
+                            fallback_navn, ovelser)
+                        current_from_full_spec = False
+                    classes = current_ovelse['classes']
+                    if classes and classes[-1]['klasse'] == hdr['klasse']:
+                        current_class = classes[-1]
+                    else:
+                        current_class = {'klasse': hdr['klasse'],
+                                         'rows': []}
+                        classes.append(current_class)
+                    current_hdr = hdr
+                    taken.update(id(w) for w in line)
+                    continue
+            # Row line: first word is a digit, a class is current, and
+            # the line carries a digit at the Sum-column anchor (this
+            # rejects wrapped-label continuation lines, which never
+            # reach Sum).
+            first = line[0]
+            if (first['text'].isdigit()
+                    and current_class is not None
+                    and current_hdr is not None
+                    and 'Sum' in current_hdr['anchors']):
+                sumw = _datotid_col_word(
+                    line, current_hdr['anchors']['Sum'])
+                if sumw and sumw['text'].rstrip('*').isdigit():
+                    number_lines.append({
+                        'top': first['top'],
+                        'pos': int(first['text']),
+                        'line': line,
+                        'class': current_class,
+                        'hdr': current_hdr,
+                    })
+                    taken.update(id(w) for w in line)
         if not number_lines:
             continue
+        # Assign stacked name/club words (x0 below the row's own
+        # series_start) to the nearest row within the row window.
         for word in words:
             if id(word) in taken:
-                continue
-            x0 = word['x0']
-            if _DATOTID_NAME_X[0] <= x0 < _DATOTID_NAME_X[1]:
-                pool = 'names'
-            elif _DATOTID_CLUB_X[0] <= x0 < _DATOTID_CLUB_X[1]:
-                pool = 'club'
-            else:
                 continue
             nearest = min(
                 number_lines,
                 key=lambda row: abs(word['top'] - row['top']),
             )
-            if abs(word['top'] - nearest['top']) <= _DATOTID_ROW_WINDOW:
-                nearest[pool].append(word)
+            if (abs(word['top'] - nearest['top']) <= _DATOTID_ROW_WINDOW
+                    and word['x0'] < nearest['hdr']['series_start']):
+                nearest.setdefault('stacked', []).append(word)
         for row in number_lines:
-            parsed = _parse_datotid_tail(row['tail'])
-            if parsed is None:
-                continue
-            series, ix, total, oppr, mrk, premie = parsed
-            entry = {'pos': row['pos']}
-            name = _join_stacked(row['names'])
-            if not name:
-                continue
-            entry['name'] = name
-            club = _join_stacked(row['club'])
-            if club:
-                entry['club'] = club
-            entry['series'] = series
-            entry['ix'] = ix
-            entry['sum'] = total
-            if oppr:
-                entry['oppr'] = oppr
-            if mrk:
-                entry['mrk'] = mrk
-            if premie is not None:
-                entry['premie'] = premie
-            row['class']['rows'].append(entry)
+            entry = _parse_datotid_row(row)
+            if entry:
+                row['class']['rows'].append(entry)
 
-    stevne = _DATOTID_STEVNE.search('\n'.join(texts))
-    navn = stevne.group(1).strip() if stevne else 'Ukjent'
-    detail['ovelser'] = [
-        {'navn': navn, 'classes': classes}
-    ] if classes else []
+    detail['ovelser'] = ovelser
     return detail
+
+
+def _extract_datotid_navn(joined):
+    """Extract the øvelse navn from a line containing 'Stevne:'.
+
+    The navn is the text between 'Stevne:' and the next field keyword
+    (Maks poengsum, Startkontingent, …).  Returns None for form-style
+    lines that carry only the poengsum value ('Stevne: 600 0,00' — all
+    digits, no letters) and for bare 'Stevne:' labels with nothing
+    after them.
+    """
+    idx = joined.find('Stevne:')
+    if idx < 0:
+        return None
+    rest = joined[idx + len('Stevne:'):].strip()
+    fm = _DATOTID_STEVNE_FIELD.search(rest)
+    if fm:
+        rest = rest[:fm.start()].strip()
+    if not rest or not any(c.isalpha() for c in rest):
+        return None
+    return rest
+
+
+def _datotid_ovelse(navn, ovelser):
+    """Create a new øvelse dict and append it to the ovelser list."""
+    ovelse = {'navn': navn, 'classes': []}
+    ovelser.append(ovelse)
+    return ovelse
+
+
+def _datotid_col_word(words, x0):
+    """Find the word on a line whose x0 is within tolerance of a
+    header anchor column's x0."""
+    return next(
+        (w for w in words if abs(w['x0'] - x0) <= _DATOTID_COL_TOL),
+        None,
+    )
+
+
+def _parse_datotid_header(lines_sorted, i):
+    """Parse a Klasse header line into column geometry.
+
+    Returns a dict with the class letter, the anchor column x0s
+    (InnerX/Omsk/Sum/Oppr./Mrk./Premie), the series and subtotal
+    column x0-keys (derived from the label words between the class
+    letter and InnerX, merged across adjacent wrapped-half lines),
+    and the series-region start x0.  Returns None when the header
+    is missing InnerX or a class letter.
+    """
+    line = lines_sorted[i]
+    innerx = next((w for w in line if w['text'] == 'InnerX'), None)
+    if innerx is None:
+        return None
+    kls_w = next((w for w in line if w['text'] == 'Klasse'), None)
+    if kls_w is None:
+        return None
+    klasse = None
+    for w in line:
+        if w is kls_w:
+            continue
+        if w['x0'] < innerx['x0'] and not w['text'].isdigit():
+            klasse = w['text']
+            break
+    if klasse is None:
+        return None
+    anchors = {w['text']: w['x0'] for w in line
+               if w['text'] in _DATOTID_ANCHORS}
+    # Label words live between the class letter and InnerX.  On the
+    # header line itself they may be complete ('1-2', '1-4') or split
+    # across two wrapped halves on adjacent all-numeric lines ('1-'
+    # above, '2' below).  Merge both sources by x0 bucket.
+    lo = kls_w['x1']
+    for w in line:
+        if w['x0'] > kls_w['x1'] and w['x0'] < innerx['x0']:
+            lo = w['x1']
+            break
+    hi = innerx['x0']
+    label_words = [w for w in line if lo < w['x0'] < hi]
+    top = line[0]['top']
+    for j in range(max(0, i - 8), min(len(lines_sorted), i + 9)):
+        other = lines_sorted[j]
+        if other is line or len(other) < 2:
+            continue
+        if not all(_DATOTID_LABEL.fullmatch(w['text']) for w in other):
+            continue
+        if abs(other[0]['top'] - top) <= 14:
+            label_words += [w for w in other if lo < w['x0'] < hi]
+    by_x0 = {}
+    for w in label_words:
+        by_x0.setdefault(round(w['x0'] / 5), []).append(w)
+    labels = []
+    for key in sorted(by_x0):
+        ws = sorted(by_x0[key], key=lambda w: (w['top'], w['x0']))
+        text = ''.join(w['text'] for w in ws)
+        labels.append((min(w['x0'] for w in ws), text))
+    # Classify: a minimal-span pair ('1-2') or single number ('1') is
+    # a series column; a wider-span range ('1-4') or named word
+    # ('Press', 'Duell') is a subtotal column.
+    spans = []
+    for _, text in labels:
+        m = re.match(r'^(\d+)-(\d+)$', text)
+        if m:
+            spans.append(int(m.group(2)) - int(m.group(1)) + 1)
+    min_span = min(spans) if spans else None
+    series_x0s, subtotal_x0s = [], []
+    for x0, text in labels:
+        m = re.match(r'^(\d+)-(\d+)$', text)
+        if m:
+            span = int(m.group(2)) - int(m.group(1)) + 1
+            if min_span and span > min_span:
+                subtotal_x0s.append(x0)
+            else:
+                series_x0s.append(x0)
+        elif text.isdigit():
+            series_x0s.append(x0)
+        else:
+            subtotal_x0s.append(x0)
+    series_start = (min(series_x0s + subtotal_x0s)
+                    if series_x0s or subtotal_x0s else anchors['InnerX'])
+    return {
+        'klasse': klasse,
+        'anchors': anchors,
+        'series_x0s': series_x0s,
+        'subtotal_x0s': subtotal_x0s,
+        'series_start': series_start,
+    }
+
+
+def _parse_datotid_row(row):
+    """Parse a datotid result row from its line, stacked words, and
+    the header geometry.  Returns an entry dict or None when required
+    cells (InnerX, Sum, or a name) are missing — some rows genuinely
+    miss cells and are dropped faithfully.
+    """
+    line = row['line']
+    hdr = row['hdr']
+    entry = {'pos': row['pos']}
+    # Series: digit words in [series_start, InnerX) minus the subtotal
+    # columns identified by the header.
+    sub_keys = {round(x / 5) for x in hdr['subtotal_x0s']}
+    series = []
+    for w in line:
+        if not (hdr['series_start'] <= w['x0'] < hdr['anchors']['InnerX']):
+            continue
+        if round(w['x0'] / 5) in sub_keys:
+            continue
+        if w['text'].isdigit():
+            series.append([int(w['text']), None])
+    ixw = _datotid_col_word(line, hdr['anchors']['InnerX'])
+    sumw = _datotid_col_word(line, hdr['anchors']['Sum'])
+    if not (ixw and ixw['text'].isdigit()
+            and sumw and sumw['text'].rstrip('*').isdigit()):
+        return None
+    entry['series'] = series
+    entry['ix'] = int(ixw['text'])
+    entry['sum'] = int(sumw['text'])
+    # Name/club: words between the pos column and the series region.
+    # Inline words come from the row line; stacked words come from
+    # adjacent lines within ±25 pt.  When stacked words are present
+    # and a club-suffix word is found, split into name and club
+    # columns by x0 and join each with _join_stacked (sort by top);
+    # otherwise feed all tokens through _split_name_club.
+    pos_x1 = line[0]['x1']
+    inline = [w for w in line
+              if w['x0'] >= pos_x1 and w['x0'] < hdr['series_start']]
+    stacked = row.get('stacked', [])
+    all_nc = inline + stacked
+    suffix_x0s = [w['x0'] for w in all_nc
+                  if w['text'].lower().rstrip(',').endswith(_CLUB_ENDINGS)]
+    if stacked and suffix_x0s:
+        boundary = min(suffix_x0s)
+        name = _join_stacked(
+            [w for w in all_nc if w['x0'] < boundary])
+        club = _join_stacked(
+            [w for w in all_nc if w['x0'] >= boundary])
+    else:
+        tokens = [w['text'] for w in
+                  sorted(all_nc, key=lambda w: (w['top'], w['x0']))]
+        name, club = _split_name_club(tokens)
+    if not name:
+        return None
+    entry['name'] = name
+    if club:
+        entry['club'] = club
+    for col, field in (('Oppr.', 'oppr'), ('Mrk.', 'mrk')):
+        if col in hdr['anchors']:
+            w = _datotid_col_word(line, hdr['anchors'][col])
+            if w and not w['text'].isdigit():
+                entry[field] = w['text']
+    if 'Premie' in hdr['anchors']:
+        pw = _datotid_col_word(line, hdr['anchors']['Premie'])
+        if pw and re.fullmatch(r'\d+\*?', pw['text']):
+            entry['premie'] = int(pw['text'].rstrip('*'))
+    return entry
 
 
 def _join_stacked(words):
@@ -565,43 +814,6 @@ def _join_stacked(words):
         else:
             text += ' ' + word['text']
     return text
-
-
-def _parse_datotid_tail(tail_words):
-    """Parse a datotid row's tail: series values with interleaved pair
-    subtotals, then InnerX, sum, and the Oppr/Mrk/Premie columns.
-
-    Returns (series, ix, sum, oppr, mrk, premie) or None when the
-    arithmetic does not hold — subtotals must equal the pair sum.
-    """
-    tokens = [w['text'] for w in sorted(tail_words, key=lambda w: w['x0'])]
-    numbers = []
-    rest = []
-    for i, token in enumerate(tokens):
-        if token.isdigit():
-            numbers.append(int(token))
-        else:
-            rest = tokens[i:]
-            break
-    premie = None
-    if rest and re.fullmatch(r'\d+\*?', rest[-1]):
-        premie = int(rest[-1].rstrip('*'))
-        rest = rest[:-1]
-    oppr = rest[0] if len(rest) >= 1 else None
-    mrk = rest[1] if len(rest) >= 2 else None
-    if len(rest) > 2:
-        return None
-    if len(numbers) < 5 or (len(numbers) - 2) % 3 != 0:
-        return None
-    body = numbers[:-2]
-    series = []
-    for i in range(0, len(body), 3):
-        a, b, subtotal = body[i:i + 3]
-        if a + b != subtotal:
-            return None
-        series.append([a, None])
-        series.append([b, None])
-    return series, numbers[-2], numbers[-1], oppr, mrk, premie
 
 
 _BLINKEN_OVELSE = re.compile(r'^(.+?) Max poeng\s*:\s*\d+\s*$')

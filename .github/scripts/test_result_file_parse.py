@@ -754,6 +754,412 @@ class ParseDatotidDispatch(unittest.TestCase):
         self.assertTrue(detail['ovelser'])
 
 
+class ParseDatotidEmptySections(unittest.TestCase):
+    """datotid-empty.pdf — the landscape Mo Pistolklubb bane 2021
+    'Standardpistol' print (comp 033a5ea4-…). Every absolute x-band in
+    the old parse_datotid is wrong for this layout: the pos column
+    prints at x0≈73 (not < 44), names and clubs are inline on the row
+    line straddling the 102/200 bands, and the club column sits inside
+    the ≥ 200 tail — so the old parser attached zero rows. The
+    header-anchored fix derives column geometry from each Klasse
+    header's label words instead.
+    """
+
+    STEVNE = '25m standardpistol'
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-empty.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_one_ovelse_with_stevne_navn(self):
+        self.assertEqual(len(self.detail['ovelser']), 1)
+        self.assertEqual(self.detail['ovelser'][0]['navn'], self.STEVNE)
+
+    def test_klasse_labels_are_b_and_c(self):
+        classes = self.detail['ovelser'][0]['classes']
+        self.assertEqual([c['klasse'] for c in classes], ['B', 'C'])
+
+    def test_klasse_b_row_1_inline_name_and_club(self):
+        row = find_row(self.detail, self.STEVNE, 'B', 'Johnny Jenssen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Mo Pistolklubb')
+        self.assertEqual(row['series'], [
+            [97, None], [92, None], [85, None],
+            [92, None], [90, None], [94, None],
+        ])
+        self.assertEqual(row['ix'], 7)
+        self.assertEqual(row['sum'], 550)
+        self.assertEqual(row['oppr'], 'A')
+        self.assertEqual(row['mrk'], 'S')
+        self.assertEqual(row['premie'], 0)
+
+    def test_klasse_b_row_2_hyphenated_name(self):
+        row = find_row(self.detail, self.STEVNE, 'B',
+                       'Martin Rushfeldt Sævrøy-Krüger')
+        self.assertEqual(row['pos'], 2)
+        self.assertEqual(row['club'], 'Mo Pistolklubb')
+        self.assertEqual(
+            [s[0] for s in row['series']], [78, 81, 81, 70, 68, 78])
+        self.assertEqual(row['ix'], 2)
+        self.assertEqual(row['sum'], 456)
+        self.assertEqual(row['oppr'], 'C')
+        self.assertNotIn('mrk', row)
+        self.assertEqual(row['premie'], 0)
+
+    def test_klasse_c_row_1(self):
+        row = find_row(self.detail, self.STEVNE, 'C',
+                       'Arne Richard Rishaug')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Mo Pistolklubb')
+        self.assertEqual(
+            [s[0] for s in row['series']], [89, 89, 80, 82, 85, 88])
+        self.assertEqual(row['ix'], 5)
+        self.assertEqual(row['sum'], 513)
+        self.assertEqual(row['oppr'], 'C')
+        self.assertNotIn('mrk', row)
+
+    def test_klasse_c_last_row(self):
+        row = find_row(self.detail, self.STEVNE, 'C', 'Patrick Brose')
+        self.assertEqual(row['pos'], 5)
+        self.assertEqual(
+            [s[0] for s in row['series']], [74, 64, 61, 79, 74, 61])
+        self.assertEqual(row['ix'], 2)
+        self.assertEqual(row['sum'], 413)
+
+    def test_subtotal_columns_dropped_not_stored_as_series(self):
+        """The interleaved pair subtotals (189/177/184 in Klasse B row 1)
+        must be identified by the header's wider-span labels and dropped,
+        not stored as series values."""
+        row = find_row(self.detail, self.STEVNE, 'B', 'Johnny Jenssen')
+        self.assertEqual(len(row['series']), 6)
+        values = [s[0] for s in row['series']]
+        self.assertNotIn(189, values)
+        self.assertNotIn(177, values)
+        self.assertNotIn(184, values)
+
+    def test_series_values_sum_to_row_sum(self):
+        for ovelse in self.detail['ovelser']:
+            for cls in ovelse['classes']:
+                for row in cls['rows']:
+                    self.assertEqual(
+                        sum(cell[0] for cell in row['series']),
+                        row['sum'],
+                        row['name'],
+                    )
+
+    def test_row_count_matches_deltakere(self):
+        rows = [r for o in self.detail['ovelser'] for c in o['classes']
+                for r in c['rows']]
+        self.assertEqual(len(rows), 7)
+
+    def test_every_row_club_is_mo_pistolklubb(self):
+        """Inline name/club on the row line: the name/club split must
+        work without stacked-column x0 bands — every row's club is the
+        same (Mo Pistolklubb), parsed from inline words."""
+        for o in self.detail['ovelser']:
+            for c in o['classes']:
+                for r in c['rows']:
+                    self.assertEqual(r['club'], 'Mo Pistolklubb', r['name'])
+
+
+class SplitNameClubAmpersand(unittest.TestCase):
+    """'_split_name_club' must absorb '&' in club names the same way it
+    absorbs 'og' — 'Birkenes & Lillesand Sportsskytterlag' should not
+    split at 'Lillesand'. Datotid felt prints carry these long &-form
+    club names inline on the row line.
+    """
+
+    def test_ampersand_connector_absorbed(self):
+        self.assertEqual(
+            _split_name_club(
+                ['Ola', 'Nordmann', 'Birkenes', '&', 'Lillesand',
+                 'Sportsskytterlag']),
+            ('Ola Nordmann', 'Birkenes & Lillesand Sportsskytterlag'))
+
+    def test_og_connector_still_absorbed(self):
+        self.assertEqual(
+            _split_name_club(
+                ['Per', 'Hansen', 'Tofte', 'og', 'Hurum', 'SKL']),
+            ('Per Hansen', 'Tofte og Hurum SKL'))
+
+
+class ParseDatotidMultiOvelse(unittest.TestCase):
+    """datotid-multi.pdf — Verdal Sportsskytterlag, bane 2021 'Hurtig
+    SpSr' (comp 35ea82c3-…). Two øvelser (spesialpistol and
+    spesialrevolver) print under separate 'Stevne:' blocks; each has
+    its own Klasse B.  The form-style layout prints 'Stevne: 600 0,00'
+    (no name on the line), so both øvelser carry the fallback navn
+    'Ukjent' — but the rows must still separate by øvelse, not merge
+    into one global class list.
+
+    The critical collision: Knut Inge Kjesbu appears in Klasse B in
+    BOTH øvelser (sum 526 in øvelse 0, sum 516 in øvelse 1); Terje
+    Kolstad appears in Klasse C in øvelse 0 and Klasse B in øvelse 1.
+    Under the old single-øvelse model these would collapse into one
+    øvelse with three class dicts, making it impossible to tell which
+    rows belong to which øvelse.  The øvelse-aware bucket fix (fix
+    point 5) keeps them separate.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-multi.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_two_ovelser_separated(self):
+        self.assertEqual(len(self.detail['ovelser']), 2)
+
+    def test_ovelser_carry_fallback_navn(self):
+        # The form-style 'Stevne:' lines don't carry the øvelse name on
+        # the same line, so both fall back to 'Ukjent'.  The name
+        # extraction is a separate concern; the bucket fix is about
+        # separation, and these are distinct øvelse dicts.
+        for o in self.detail['ovelser']:
+            self.assertEqual(o['navn'], 'Ukjent')
+
+    def test_ovelse_0_klasse_b_kjesbu(self):
+        ovelse = self.detail['ovelser'][0]
+        row = self._find_row(ovelse, 'B', 'Knut Inge Kjesbu')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Verdal Sportsskytterlag')
+        self.assertEqual(
+            [s[0] for s in row['series']], [85, 89, 92, 88, 89, 83])
+        self.assertEqual(row['ix'], 8)
+        self.assertEqual(row['sum'], 526)
+        self.assertEqual(row['oppr'], 'C')
+        self.assertNotIn('mrk', row)
+        self.assertEqual(row['premie'], 0)
+
+    def test_ovelse_0_klasse_c_kolstad(self):
+        ovelse = self.detail['ovelser'][0]
+        row = self._find_row(ovelse, 'C', 'Terje Kolstad')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Verdal Sportsskytterlag')
+        self.assertEqual(
+            [s[0] for s in row['series']], [94, 91, 87, 86, 86, 89])
+        self.assertEqual(row['ix'], 6)
+        self.assertEqual(row['sum'], 533)
+        self.assertEqual(row['oppr'], 'B')
+
+    def test_ovelse_1_klasse_b_vikan(self):
+        ovelse = self.detail['ovelser'][1]
+        row = self._find_row(ovelse, 'B', 'Torstein Vikan')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Verdal Sportsskytterlag')
+        self.assertEqual(
+            [s[0] for s in row['series']], [96, 91, 85, 90, 87, 88])
+        self.assertEqual(row['ix'], 9)
+        self.assertEqual(row['sum'], 537)
+        self.assertEqual(row['oppr'], 'B')
+
+    def test_ovelse_1_klasse_b_kjesbu_different_sum(self):
+        """Kjesbu appears in Klasse B in BOTH øvelser but with different
+        sums (526 in øvelse 0, 516 in øvelse 1) — the øvelse-aware
+        bucket fix keeps them in separate øvelse dicts."""
+        ovelse = self.detail['ovelser'][1]
+        row = self._find_row(ovelse, 'B', 'Knut Inge Kjesbu')
+        self.assertEqual(row['pos'], 2)
+        self.assertEqual(
+            [s[0] for s in row['series']], [83, 84, 81, 90, 89, 89])
+        self.assertEqual(row['ix'], 3)
+        self.assertEqual(row['sum'], 516)
+        self.assertEqual(row['oppr'], 'C')
+
+    def test_kjesbu_526_not_in_ovelse_1(self):
+        """Cross-øvelse isolation: Kjesbu's øvelse-0 row (sum 526) must
+        not appear in øvelse 1's Klasse B."""
+        ovelse = self.detail['ovelser'][1]
+        for c in ovelse['classes']:
+            if c['klasse'] == 'B':
+                for r in c['rows']:
+                    if r['name'] == 'Knut Inge Kjesbu':
+                        self.assertNotEqual(r['sum'], 526)
+
+    def test_vikan_not_in_ovelse_0(self):
+        """Cross-øvelse isolation: Vikan (øvelse 1 only) must not appear
+        in øvelse 0."""
+        ovelse = self.detail['ovelser'][0]
+        names = [r['name'] for c in ovelse['classes']
+                 for r in c.get('rows', [])]
+        self.assertNotIn('Torstein Vikan', names)
+
+    def test_series_values_sum_to_row_sum(self):
+        for ovelse in self.detail['ovelser']:
+            for cls in ovelse['classes']:
+                for row in cls['rows']:
+                    self.assertEqual(
+                        sum(cell[0] for cell in row['series']),
+                        row['sum'],
+                        row['name'],
+                    )
+
+    @staticmethod
+    def _find_row(ovelse, klasse, name):
+        for c in ovelse['classes']:
+            if c['klasse'] == klasse:
+                for r in c.get('rows', []):
+                    if r['name'] == name:
+                        return r
+        raise AssertionError(
+            f'row not found in øvelse: {klasse} / {name}')
+
+
+class ParseDatotidKvinesdalOvelser(unittest.TestCase):
+    """datotid-kvinesdal.pdf — Kvinesdal Pistolklubb, felt 2025
+    'Felt 1FGMRS Aushommen' (comp 513ec9dc-…).  10 øvelser across 5
+    pages, exercising two øvelse-boundary layouts that the original
+    fix point 5 mishandled:
+
+    1. **Embedded first-øvelse Stevne line**: the first øvelse's
+       'Stevne: 1F Finfelt Startkontingent: 100,00' is printed in the
+       club address block without 'Maks poengsum' on the same line.
+       The old whole-text fallback resolved this to '1G Grovfelt'
+       (the second øvelse), and the navn-equality guard then
+       suppressed the split — merging Finfelt (27 rows) and Grovfelt
+       (10 rows) into one øvelse named '1G Grovfelt'.
+
+    2. **Empty øvelse swallows the next**: the '1R-R
+       Revolverfelt-Rødpunkt' øvelse has Deltakere: 0 (zero classes),
+       so the following '1SM1 Magnumfelt 1' Stevne line failed the
+       old `current_ovelse['classes']` guard — landing Magnumfelt's
+       11 rows under the '1R-R' øvelse.
+
+    API ground truth (public/data/felt/2025.json): 9 populated
+    disciplines (Revolverfelt-Rødpunkt has zero results and is absent
+    from the API).  The parse must produce 10 øvelser — 9 populated
+    matching the API, plus the empty 1R-R as its own øvelse.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-kvinesdal.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_ten_ovelser_nine_populated_plus_empty(self):
+        self.assertEqual(len(self.detail['ovelser']), 10)
+        populated = [o for o in self.detail['ovelser'] if o['classes']]
+        self.assertEqual(len(populated), 9)
+
+    def test_ovelse_navns_in_order(self):
+        navns = [o['navn'] for o in self.detail['ovelser']]
+        self.assertEqual(navns, [
+            '1F Finfelt', '1G Grovfelt', '1M Militærfelt',
+            '1M-R Militærfelt-Rødpunkt', '1R Revolverfelt',
+            '1R-R Revolverfelt-Rødpunkt', '1SM1 Magnumfelt 1',
+            '1SM2 Magnumfelt 2', '1SP Spesialpistol',
+            '1SR Spesialrevolver',
+        ])
+
+    def test_empty_ovelse_is_own_dict(self):
+        """The 1R-R øvelse (Deltakere: 0) must remain its own empty
+        øvelse — not swallow the next øvelse's name or rows."""
+        ovelse = self._find_ovelse('1R-R Revolverfelt-Rødpunkt')
+        self.assertEqual(ovelse['classes'], [])
+
+    def test_magnumfelt_1_not_swallowed_by_empty_ovelse(self):
+        """1SM1 Magnumfelt 1 must be its own øvelse with 11 rows,
+        not merged into the empty 1R-R øvelse."""
+        ovelse = self._find_ovelse('1SM1 Magnumfelt 1')
+        rows = sum(len(c.get('rows', [])) for c in ovelse['classes'])
+        self.assertEqual(rows, 11)
+
+    def test_finfelt_not_merged_with_grovfelt(self):
+        """Finfelt (27 rows) and Grovfelt (10 rows) must be separate
+        øvelser — the embedded first-øvelse Stevne line must not
+        resolve to Grovfelt's name."""
+        finfelt = self._find_ovelse('1F Finfelt')
+        grovfelt = self._find_ovelse('1G Grovfelt')
+        finfelt_rows = sum(len(c.get('rows', [])) for c in finfelt['classes'])
+        grovfelt_rows = sum(len(c.get('rows', [])) for c in grovfelt['classes'])
+        self.assertEqual(finfelt_rows, 27)
+        self.assertEqual(grovfelt_rows, 10)
+
+    def test_finfelt_klasse_a_row_1(self):
+        """Note-pinned + API-verified: Tore Vrålstad / Greipstad
+        Pistolklubb, series 8 9 10 11 10 10 11 9 10 12, ix 33,
+        sum 100, oppr A, mrk G, premie 266."""
+        ovelse = self._find_ovelse('1F Finfelt')
+        row = self._find_row(ovelse, 'A', 'Tore Vrålstad')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Greipstad Pistolklubb')
+        self.assertEqual(
+            [s[0] for s in row['series']],
+            [8, 9, 10, 11, 10, 10, 11, 9, 10, 12])
+        self.assertEqual(row['ix'], 33)
+        self.assertEqual(row['sum'], 100)
+        self.assertEqual(row['oppr'], 'A')
+        self.assertEqual(row['mrk'], 'G')
+        self.assertEqual(row['premie'], 266)
+
+    def test_grovfelt_klasse_a_row_1(self):
+        """API-verified: Stian Flotvik Lauvrak / Greipstad
+        Pistolklubb, sum 97 — must be in Grovfelt, NOT Finfelt."""
+        ovelse = self._find_ovelse('1G Grovfelt')
+        row = self._find_row(ovelse, 'A', 'Stian Flotvik Lauvrak')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Greipstad Pistolklubb')
+        self.assertEqual(row['sum'], 97)
+
+    def test_magnumfelt_1_klasse_a_row_1(self):
+        """API-verified: Arild Knudsen / Sandnes Pistolklubb,
+        sum 79 — must be in 1SM1 Magnumfelt 1, NOT 1R-R."""
+        ovelse = self._find_ovelse('1SM1 Magnumfelt 1')
+        row = self._find_row(ovelse, 'A', 'Arild Knudsen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['club'], 'Sandnes Pistolklubb')
+        self.assertEqual(row['sum'], 79)
+
+    def test_cross_ovelse_isolation(self):
+        """Tore Vrålstad (Finfelt) must not appear in Grovfelt;
+        Arild Knudsen (1SM1) must not appear in 1R-R."""
+        grovfelt = self._find_ovelse('1G Grovfelt')
+        grovfelt_names = {r['name'] for c in grovfelt['classes']
+                          for r in c.get('rows', [])}
+        self.assertNotIn('Tore Vrålstad', grovfelt_names)
+        rr = self._find_ovelse('1R-R Revolverfelt-Rødpunkt')
+        rr_names = {r['name'] for c in rr['classes']
+                    for r in c.get('rows', [])}
+        self.assertNotIn('Arild Knudsen', rr_names)
+
+    def test_total_row_count_matches_api(self):
+        """API ground truth: 148 results across 9 populated
+        disciplines."""
+        total = sum(len(c.get('rows', []))
+                    for o in self.detail['ovelser']
+                    for c in o['classes'])
+        self.assertEqual(total, 148)
+
+    def test_series_values_sum_to_row_sum(self):
+        for ovelse in self.detail['ovelser']:
+            for cls in ovelse['classes']:
+                for row in cls['rows']:
+                    self.assertEqual(
+                        sum(cell[0] for cell in row['series']),
+                        row['sum'],
+                        row['name'],
+                    )
+
+    def _find_ovelse(self, navn):
+        for o in self.detail['ovelser']:
+            if o['navn'] == navn:
+                return o
+        raise AssertionError(f'øvelse not found: {navn}')
+
+    @staticmethod
+    def _find_row(ovelse, klasse, name):
+        for c in ovelse['classes']:
+            if c['klasse'] == klasse:
+                for r in c.get('rows', []):
+                    if r['name'] == name:
+                        return r
+        raise AssertionError(
+            f'row not found in øvelse: {klasse} / {name}')
+
+
 class ParseBlinken(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1642,8 +2048,8 @@ class ParseBlinkenChampLag(unittest.TestCase):
 
 
 class ParserVersionBump(unittest.TestCase):
-    def test_parser_version_is_18(self):
-        self.assertEqual(PARSER_VERSION, 18)
+    def test_parser_version_is_19(self):
+        self.assertEqual(PARSER_VERSION, 19)
 
 
 class ParseResultDispatch(unittest.TestCase):
