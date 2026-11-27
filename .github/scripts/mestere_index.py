@@ -74,6 +74,11 @@ def _person_podium(rows, club_map=None):
     podium = []
     for r in rows:
         medal = r.get('medal')
+        if medal is False:
+            # parser marked this row as non-medaling (e.g. a
+            # qualification-top-3 row in a class whose medals come
+            # from a finale table) — suppress pos-based fallback
+            continue
         if medal not in MEDALS:
             medal = POS_TO_MEDAL.get(r.get('pos'))
         if not medal:

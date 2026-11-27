@@ -1623,6 +1623,16 @@ def _parse_blinken_row(line, n_series):
 _LEON_HEADER = re.compile(r'^Pl\. Navn Klubb (.+) (\S+)$')
 _LEON_DELTAGERE = re.compile(r'^Antall deltagere:\s*(\d+)$')
 _LEON_STAR = re.compile(r'^\((\d+)\*\)$')
+# The NM Resultatliste variant: 'Resultatliste Silhuettpistol klasse Åpen
+# NM 2022' titles the result-list tables whose `Pl. Navn Klubb Resultat
+# Sum Finale Bane` header has no digit-ending column tokens (n_series=0).
+_LEON_RESULTATLISTE_TITLE = re.compile(
+    r'^Resultatliste\s+(.+?)\s+klasse\s+(\S+)\s+NM\s+\d+$')
+_LEON_RESULTATLISTE_IX = re.compile(r'^(\d+)x$')
+# NM finale furniture: 'Klasse Åpen' marks the finale section's class;
+# 'Medaljematch' starts the medal table; 'Finalerunde …' starts a
+# semifinal (not parsed — intermediate machinery).
+_LEON_KLASSE = re.compile(r'^Klasse\s+(\S+)$')
 
 
 def parse_leon(text):
@@ -1636,6 +1646,15 @@ def parse_leon(text):
     scored ones. The line before each table header is the section
     title '<øvelse> <klasse>'. No totals are printed; the API's score
     field equals the sum of the enumerated columns.
+
+    NM Resultatliste variant: some NM comps print a 'Resultatliste
+    <øvelse> klasse <klasse> NM <year>' result list whose `Pl. Navn
+    Klubb Resultat Sum Finale Bane` header has no digit-ending column
+    tokens (n_series=0) — the standard row grammar rejects every row.
+    The Resultatliste rows are pos-led (no period), surname-first,
+    carry a 'Nx' ix (not '(N*)'), and trail a qualifier/bane pair. A
+    dedicated row parser handles this layout; the title comes from the
+    Resultatliste line, not the prev line.
     """
     detail = {'generator': 'leon'}
     ovelser = []
@@ -1644,34 +1663,65 @@ def parse_leon(text):
     n_series = 0
     block = None
     prev = None
+    resultatliste = False
+    resultatliste_title = None
+    # NM finale state: 'Klasse <class>' in the Finale section sets the
+    # class context; 'Medaljematch' starts the medal table whose
+    # Gull/Sølv/Bronse are the official NM medals (stamped on the
+    # matching Resultatliste rows after the loop).
+    finale_class = None
+    in_medaljematch = False
+    medaljematch_medals = []
     for line in text.split('\n'):
         line = line.strip()
         if not line:
             continue
+        klasse_match = _LEON_KLASSE.match(line)
+        if klasse_match:
+            finale_class = klasse_match.group(1)
+            in_medaljematch = False
+            prev = line
+            continue
+        if line.startswith('Finalerunde'):
+            in_medaljematch = False
+            prev = line
+            continue
+        if line.startswith('Medaljematch'):
+            in_medaljematch = True
+            prev = line
+            continue
+        rl_title = _LEON_RESULTATLISTE_TITLE.match(line)
+        if rl_title:
+            resultatliste_title = (rl_title.group(1), rl_title.group(2))
+            in_medaljematch = False
+            prev = line
+            continue
+        if in_medaljematch:
+            medal = _parse_leon_medaljematch_row(line)
+            if medal is not None:
+                medaljematch_medals.append(
+                    (finale_class, medal[0], medal[1], medal[2]))
+            prev = line
+            continue
         header = _LEON_HEADER.match(line)
         if header:
-            # column names can span tokens ('Pre. 1'); every series
-            # column ends in a digit, the block name does not
-            n_series = sum(
-                1 for token in header.group(1).split()
-                if token[-1].isdigit()
-            )
+            cols = header.group(1).split()
+            n_series = sum(1 for token in cols if token[-1].isdigit())
             block = header.group(2).casefold()
-            title = (prev or '').split()
-            if len(title) >= 2:
-                navn = ' '.join(title[:-1])
-                klasse = title[-1]
-                current = by_navn.get(navn)
-                if current is None:
-                    current = {'navn': navn, 'classes': []}
-                    by_navn[navn] = current
-                    ovelser.append(current)
-                classes = current['classes']
-                if classes and classes[-1]['klasse'] == klasse:
-                    sink = classes[-1]
+            resultatliste = n_series == 0 and 'Resultat' in cols
+            if resultatliste and resultatliste_title:
+                navn, klasse = resultatliste_title
+                sink = _leon_open_class(navn, klasse, by_navn, ovelser)
+            elif not resultatliste:
+                title = (prev or '').split()
+                if len(title) >= 2:
+                    navn = ' '.join(title[:-1])
+                    klasse = title[-1]
+                    sink = _leon_open_class(navn, klasse, by_navn, ovelser)
                 else:
-                    sink = {'klasse': klasse, 'rows': []}
-                    classes.append(sink)
+                    sink = None
+            else:
+                sink = None  # Resultatliste header without a title
             prev = None
             continue
         deltakere = _LEON_DELTAGERE.match(line)
@@ -1679,15 +1729,34 @@ def parse_leon(text):
             detail['deltakere'] = int(deltakere.group(1))
             prev = None
             continue
-        row = _parse_leon_row(line, n_series, block)
+        if resultatliste:
+            row = _parse_leon_resultatliste_row(line)
+        else:
+            row = _parse_leon_row(line, n_series, block)
         if row is not None:
             if sink is not None:
                 sink['rows'].append(row)
             prev = None
             continue
         prev = line
+    _stamp_leon_finale_medals(ovelser, medaljematch_medals)
     detail['ovelser'] = ovelser
     return detail
+
+
+def _leon_open_class(navn, klasse, by_navn, ovelser):
+    """Find or create the øvelse + class dict for a leon table title."""
+    current = by_navn.get(navn)
+    if current is None:
+        current = {'navn': navn, 'classes': []}
+        by_navn[navn] = current
+        ovelser.append(current)
+    classes = current['classes']
+    if classes and classes[-1]['klasse'] == klasse:
+        return classes[-1]
+    sink = {'klasse': klasse, 'rows': []}
+    classes.append(sink)
+    return sink
 
 
 def _parse_leon_row(line, n_series, block):
@@ -1726,6 +1795,150 @@ def _parse_leon_row(line, n_series, block):
     if extra:
         row[block] = [[int(v), None] for v in extra]
     return row
+
+
+def _parse_leon_resultatliste_row(line):
+    """Parse one NM Resultatliste row: 'N name club resultat series…
+    sum ix [Q1|Q2] [bane]'.
+
+    No period on pos, surname-first names, ix as 'Nx' (not '(N*)'),
+    trailing qualifier (Q1/Q2) and bane (A/B/C/D) tokens dropped. The
+    numeric region is 'Resultat Sum1 … SumN Total' where the series
+    values sum to Total (arithmetic guard). Returns None for non-rows
+    or rows whose arithmetic fails — extraction-mangled rows (a series
+    value fused into the club token, 'Sportsskytter2e50') drop
+    faithfully, the sportsskyttarklu2b4b precedent.
+    """
+    tokens = line.split()
+    if not tokens or not tokens[0].isdigit():
+        return None
+    # find the ix token (\d+x) — scan from the end
+    ix_idx = None
+    for i in range(len(tokens) - 1, 0, -1):
+        if _LEON_RESULTATLISTE_IX.match(tokens[i]):
+            ix_idx = i
+            break
+    if ix_idx is None:
+        return None
+    ix = int(_LEON_RESULTATLISTE_IX.match(tokens[ix_idx]).group(1))
+    # collect numeric tokens before the ix (sum + series)
+    end = ix_idx
+    while end > 1 and tokens[end - 1].isdigit():
+        end -= 1
+    numbers = [int(t) for t in tokens[end:ix_idx]]
+    if len(numbers) < 2:  # at least one series value + sum
+        return None
+    sum_val = numbers[-1]
+    series = numbers[:-1]
+    if sum(series) != sum_val:
+        return None
+    # name/club tokens: between pos and the numeric region
+    name_tokens = tokens[1:end]
+    if not name_tokens:
+        return None
+    name, club = _split_name_club(name_tokens)
+    if not name:
+        return None
+    name = _flip_leon_resultatliste_name(name)
+    row = {'pos': int(tokens[0]), 'name': name}
+    if club:
+        row['club'] = club
+    row['series'] = [[v, None] for v in series]
+    row['sum'] = sum_val
+    row['ix'] = ix
+    return row
+
+
+def _flip_leon_resultatliste_name(name):
+    """Flip a surname-first name to given-first: 'Aas Ole-Harald' →
+    'Ole-Harald Aas'. The NM Resultatliste variant prints all names
+    surname-first (first token = surname, rest = given). Double
+    surnames stay imperfect — the same ceiling as the megalink parser.
+    """
+    tokens = name.split()
+    if len(tokens) >= 2:
+        return ' '.join(tokens[1:] + [tokens[0]])
+    return name
+
+
+def _parse_leon_medaljematch_row(line):
+    """Parse one Medaljematch row, extracting (name, club, medal).
+
+    Rows are '<st.pl> <name> <club> <series…> <sum> [<medal>]' —
+    given-first names (no flip), st.pl is a bare digit. Returns None
+    for rows without a medal (the 4th-place finalist) and for non-row
+    lines (column headers, table headers).
+    """
+    tokens = line.split()
+    if not tokens or not tokens[0].isdigit():
+        return None
+    if tokens[-1] not in _MEDALS:
+        return None
+    medal = tokens[-1]
+    body = tokens[1:-1]
+    start = next((i for i, t in enumerate(body) if t.isdigit()), None)
+    if start is None or start < 1:
+        return None
+    name, club = _split_name_club(body[:start])
+    if not name:
+        return None
+    return name, club, medal
+
+
+def _stamp_leon_finale_medals(ovelser, medaljematch_medals):
+    """Stamp finale medals on matching Resultatliste rows.
+
+    The Medaljematch's printed Gull/Sølv/Bronse are the official NM
+    medals — they override the qualification pos ranking. Each medal
+    is matched to a Resultatliste row by normalized name + club (with
+    a prefix fallback for name variants like 'Even Lien' vs 'Even Lien
+    Akre'). Non-medalist top-3 rows (qualification pos 1/2/3 without a
+    finale medal) get ``medal: False`` to suppress pos-based medal
+    derivation in ``_person_podium`` — otherwise a pos-2 row would
+    derive Sølv and duplicate the finale's actual Sølv.
+    """
+    for medal_class, m_name, m_club, medal in medaljematch_medals:
+        for o in ovelser:
+            for c in o.get('classes', []):
+                if c.get('klasse') != medal_class:
+                    continue
+                row = _match_leon_medal_row(m_name, m_club, c.get('rows', []))
+                if row is not None:
+                    row['medal'] = medal
+    # suppress pos-based medals for non-finale-medalist top-3 rows
+    for o in ovelser:
+        for c in o.get('classes', []):
+            rows = c.get('rows', [])
+            if not any(r.get('medal') in _MEDALS for r in rows):
+                continue
+            for r in rows:
+                if (r.get('pos') in (1, 2, 3)
+                        and r.get('medal') not in _MEDALS):
+                    r['medal'] = False
+
+
+def _match_leon_medal_row(medal_name, medal_club, rows):
+    """Find the Resultatliste row matching a Medaljematch medalist.
+
+    Exact normalized name+club first, then a prefix fallback (the
+    Medaljematch may drop a surname: 'Even Lien' matches Resultatliste
+    'Even Lien Akre'). Club matching is case-insensitive with trailing
+    dots stripped ('Bærum Pk' == 'Bærum PK').
+    """
+    norm_m_name = medal_name.lower()
+    norm_m_club = medal_club.lower().rstrip('.')
+    for r in rows:
+        if (r.get('name', '').lower() == norm_m_name
+                and r.get('club', '').lower().rstrip('.') == norm_m_club):
+            return r
+    for r in rows:
+        r_name = r.get('name', '').lower()
+        r_club = r.get('club', '').lower().rstrip('.')
+        if (r_club == norm_m_club
+                and (r_name.startswith(norm_m_name)
+                     or norm_m_name.startswith(r_name))):
+            return r
+    return None
 
 
 _T96_OVELSE = re.compile(r'^Kaliber (.+?)(?: Deltakere:\s*(\d+))?$')
