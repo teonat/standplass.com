@@ -677,6 +677,51 @@ class ParsePlainNo(unittest.TestCase):
         self.assertEqual(self.detail['generator'], 'plain-NO')
 
 
+class ParsePlainNoWrappedName(unittest.TestCase):
+    """A wrapped name sandwiches its row line: the name halves print
+    on the lines around a row whose own region carries only the club
+    (NM Standardpistol 2023 Junior Kvinner: 'Hannah Elisabeth Tombre'
+    / '3 Tromsø PK … Bronse' / 'Christensen'). The row reconstructs
+    the full name and takes the club-only region as its club."""
+
+    def test_three_line_name_sandwich(self):
+        detail = parse_plain_no(
+            'Program : Standardpistol\n'
+            'Stevne : NM\n'
+            'Klasse Junior Kvinner Klubb 1 2 3 4 5 6 ( * ) Sum Premie\n'
+            '1 Malin Vik Ørland SS 83 89 69 83 88 77 7x 489 390 Gull\n'
+            '2 Emmeline Ekrem Bryhn Tromsø PK 81 86 83 78 70 65 4x 463 Sølv\n'
+            'Hannah Elisabeth Tombre\n'
+            '3 Tromsø PK 62 67 38 74 73 52 1x 366 Bronse\n'
+            'Christensen\n'
+            'Klasse Menn Klubb 1 2 3 4 5 6 ( * ) Sum Premie\n'
+            '1 Pål Hembre Bærum PK 97 97 96 96 95 96 22x 577 650 Gull\n')
+        jk = find_class(detail, 'Standardpistol', 'Junior Kvinner')['rows']
+        self.assertEqual(len(jk), 3)
+        self.assertEqual(jk[0]['name'], 'Malin Vik')
+        self.assertEqual(jk[1]['name'], 'Emmeline Ekrem Bryhn')
+        hannah = jk[2]
+        self.assertEqual(hannah['name'],
+                         'Hannah Elisabeth Tombre Christensen')
+        self.assertEqual(hannah['club'], 'Tromsø PK')
+        self.assertEqual(hannah['sum'], 366)
+        self.assertEqual(hannah['medal'], 'Bronse')
+        # the trailing fragment must not leak into the next class
+        menn = find_class(detail, 'Standardpistol', 'Menn')['rows']
+        self.assertEqual(menn[0]['name'], 'Pål Hembre')
+
+    def test_ny_norsk_rekord_never_becomes_a_name_fragment(self):
+        detail = parse_plain_no(
+            'Program : Silhuett\n'
+            'Klasse Veteran 55 Klubb 1 2 3 4 5 6 ( * ) Sum Premie\n'
+            '1 Erik Bækkevold Brumunddal PK 95 96 95 91 91 95 11x 563 650 Gull\n'
+            'Ny norsk rekord\n'
+            '2 Stjørdal SSK 90 91 89 92 88 90 5x 540 Sølv\n')
+        rows = find_class(detail, 'Silhuett', 'Veteran 55')['rows']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]['name'], 'Stjørdal SSK')
+
+
 class ParsePlainNoDispatch(unittest.TestCase):
     def test_parse_result_routes_plain_no(self):
         path = os.path.join(FIXTURES, 'plain-no.pdf')

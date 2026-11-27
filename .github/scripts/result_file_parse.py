@@ -168,7 +168,9 @@ def parse_plain_no(text):
     only re-list main-table people, so parsing skips to the next
     Klasse line. Rows are the 2021 comma-cell print or bare integer
     series cells with a decorated tail, split by the series-to-sum
-    arithmetic.
+    arithmetic. A row line whose region carries only the club is a
+    wrapped name — the name halves print on the lines around it and
+    are rejoined onto the row.
     """
     detail = {'generator': 'plain-NO'}
     program = re.search(r'^Program\s*:\s*(.+)$', text, re.MULTILINE)
@@ -178,6 +180,9 @@ def parse_plain_no(text):
     current = None
     lag = None
     skipping = False
+    # a wordy line with no row grammar — the first half of a wrapped
+    # name, consumed by the next row whose own region is club-only
+    pending_wrap = None
     # NM silhuett finale state: 'Finaleskyting klasse Åpen' /
     # 'Finaleserie klasse Junior Sum' sections print the official NM
     # medals (owner ruling) — their rows are sum-only re-lists that
@@ -192,14 +197,16 @@ def parse_plain_no(text):
     finale_entry = None
     finale_medals = []
     finale_overlay = []
-    for line in text.split('\n'):
-        line = line.strip()
+    lines = text.split('\n')
+    for idx, raw in enumerate(lines):
+        line = raw.strip()
         if not line:
             continue
         finale_header = _PLAINNO_FINALE_KLASSE.match(line)
         if finale_header:
             skipping = True
             current = lag = None
+            pending_wrap = None
             finale_class = _plainno_klasse_name(finale_header.group(2))
             finale_entry = {
                 'klasse': finale_class,
@@ -214,6 +221,7 @@ def parse_plain_no(text):
             current = lag = None
             finale_class = None
             finale_entry = None
+            pending_wrap = None
             continue
         if skipping and not _PLAINNO_KLASSE.match(line):
             if finale_entry is not None:
@@ -234,17 +242,20 @@ def parse_plain_no(text):
                        'rows': []}
             ovelse['classes'].append(current)
             lag = None
+            pending_wrap = None
             continue
         lag_header = _PLAINNO_LAG.match(line)
         if lag_header:
             current = None
             lag = {'klasse': _plainno_klasse_name(lag_header.group(1)),
                    'ovelse': None}
+            pending_wrap = None
             continue
         if _plainno_bare_columns(line):
             # an anonymous table (a pokal re-list) starts here; its
             # rows must not land in the previous Klasse section
             current = lag = None
+            pending_wrap = None
             continue
         if lag is not None:
             _parse_plain_no_lag_line(line, lag, lag_ovelser, program)
@@ -255,7 +266,22 @@ def parse_plain_no(text):
         if row is None:
             row = _plainno_status_line(line)
         if row is not None:
+            if (pending_wrap and not row.get('club')
+                    and _looks_like_club((row.get('name') or '').split())):
+                # the row line printed only the club — the name wraps
+                # around it ('Hannah Elisabeth Tombre' / '3 Tromsø PK …
+                # Bronse' / 'Christensen'); the region becomes the
+                # club and the fragments become the name
+                row['club'] = row['name']
+                nxt = lines[idx + 1].strip() if idx + 1 < len(lines) else ''
+                if _plainno_fragment(nxt):
+                    row['name'] = f'{pending_wrap} {nxt}'
+                else:
+                    row['name'] = pending_wrap
             current['rows'].append(row)
+            pending_wrap = None
+        elif _plainno_fragment(line):
+            pending_wrap = line
     _stamp_plainno_finale_medals([ovelse] + lag_ovelser, finale_medals)
     detail['ovelser'] = (
         [ovelse] if ovelse['classes'] else []) + lag_ovelser
@@ -314,6 +340,22 @@ def _plainno_bare_columns(line):
         i += 1
         expect += 1
     return all(_PLAINNO_COLWORD.match(t) for t in tokens[i:])
+
+
+_PLAINNO_WRAP_JUNK = re.compile(
+    r'^(Ny norsk rekord|Stevne|Stevneleder|Arrang\w*|Program|Klasse |'
+    r'Lagskyting |Final)', re.IGNORECASE)
+
+
+def _plainno_fragment(line):
+    """A wordy non-row line: candidate half of a wrapped name. Rows
+    and headers all carry digits or the junk prefixes; a name half
+    printed around its row line never does."""
+    if not line or _PLAINNO_WRAP_JUNK.match(line):
+        return False
+    if any(ch.isdigit() for ch in line):
+        return False
+    return any(ch.isalpha() for ch in line)
 
 
 def _plainno_surname_first(token):
