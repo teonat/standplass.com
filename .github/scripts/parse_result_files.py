@@ -159,6 +159,18 @@ def fetch_pdf(url):
 _default_fetch_pdf = fetch_pdf
 
 
+def _is_gone(exc):
+    """True iff exc is an HTTPError for a 404/410 — a result file the
+    organizer deleted. Such blobs are permanent (nobody can restore
+    them), so they count as gone rather than failed; every transient
+    failure (timeout, connection error, 5xx) still counts as failed
+    and still exits 1."""
+    if not isinstance(exc, requests.HTTPError):
+        return False
+    response = getattr(exc, 'response', None)
+    return getattr(response, 'status_code', None) in (404, 410)
+
+
 def _year_files(branch, root):
     directory = os.path.join(root, DATA_DIR, branch)
     if not os.path.isdir(directory):
@@ -338,6 +350,7 @@ def _new_summary():
         'skipped_non_pdf': 0,
         'up_to_date': 0,
         'failed': 0,
+        'gone': 0,
         'matched': 0,
         'unmatched': 0,
         'by_family': {},
@@ -360,6 +373,7 @@ def run_sweep(opts, *, fetch_conditional=None, root='.'):
         'parsed': 0,
         'quarantined': 0,
         'failed': 0,
+        'gone': 0,
         'matched': 0,
         'unmatched': 0,
         'by_family': {},
@@ -391,9 +405,16 @@ def run_sweep(opts, *, fetch_conditional=None, root='.'):
         summary['checked'] += 1
         if status == 304:
             continue
+        if status in (404, 410):
+            # a deleted blob is gone, not "unchanged" and not a fetch
+            # failure — deletions stay observable in the summary as a
+            # warning counter, but no longer fail the run (nobody can
+            # restore a file the organizer removed)
+            summary['gone'] += 1
+            print(f'  sweep gone {url} ({status})')
+            continue
         if status != 200:
-            # a deleted or erroring blob is a fetch failure, not
-            # "unchanged" — deletions must be observable in the summary
+            # an erroring blob is a fetch failure, not "unchanged"
             summary['failed'] += 1
             print(f'  sweep unexpected status {status} for {url}')
             continue
@@ -465,6 +486,10 @@ def run(opts, *, fetch_pdf=None, root='.'):
             try:
                 content, etag = cached_fetch(url)
             except Exception as exc:  # noqa: BLE001 — network errors are run output
+                if _is_gone(exc):
+                    summary['gone'] += 1
+                    print(f'  fetch gone {url}: {exc}')
+                    continue
                 summary['failed'] += 1
                 print(f'  fetch failed {url}: {exc}')
                 continue
@@ -496,7 +521,8 @@ def main():
         summary = run_sweep(opts)
         print()
         print(f"checked: {summary['checked']}, changed: {summary['changed']}, "
-              f"re-parsed: {summary['re-parsed']}, failed: {summary['failed']}")
+              f"re-parsed: {summary['re-parsed']}, "
+              f"gone: {summary['gone']}, failed: {summary['failed']}")
         for branch, year, comp_id, reason in summary['quarantine_list']:
             print(f'  quarantined {branch}/{year}/{comp_id}: {reason}')
         if summary['failed']:
@@ -512,6 +538,7 @@ def main():
           f"(up to date: {summary['up_to_date']})")
     print(f"quarantined: {summary['quarantined']}, "
           f"non-pdf skipped: {summary['skipped_non_pdf']}, "
+          f"gone: {summary['gone']}, "
           f"failed: {summary['failed']}")
     print(f'person match: {matched}/{person_rows} ({rate:.1f}%)')
     for generator, count in sorted(summary['by_family'].items()):

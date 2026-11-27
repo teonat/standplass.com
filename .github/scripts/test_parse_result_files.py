@@ -50,6 +50,13 @@ def make_comp(comp_id, url, results=None):
     }
 
 
+def _http_error(status):
+    import requests
+    resp = requests.Response()
+    resp.status_code = status
+    return requests.HTTPError(f'{status} error', response=resp)
+
+
 def snapshot_detaljer(root):
     detaljer = os.path.join(root, 'public', 'data', 'detaljer')
     snapshot = {}
@@ -268,6 +275,67 @@ class RunOrchestrator(unittest.TestCase):
         self.assertIsNone(
             load_bundle(bundle_path('felt', 2021,
                                     root=self.root))['comps'].get('c-old'))
+
+    def test_fetch_404_counted_as_gone(self):
+        write_year(self.root, 'felt', '2025', [
+            make_comp('comp-gone', self.PDF_URL, BANE_PDF_RESULTS),
+        ])
+
+        def fetch(url):
+            raise _http_error(404)
+
+        summary = run({'full_scan': True, 'year': '2025', 'branch': 'felt',
+                       'dry_run': False}, fetch_pdf=fetch, root=self.root)
+        self.assertEqual(summary['gone'], 1)
+        self.assertEqual(summary['failed'], 0)
+        self.assertEqual(summary['quarantined'], 0)
+        path = bundle_path('felt', 2025, root=self.root)
+        self.assertTrue(os.path.exists(path))  # the bundle exists ...
+        self.assertNotIn('comp-gone',
+                         load_bundle(path)['comps'])  # ... but has no entry
+
+    def test_fetch_410_counted_as_gone(self):
+        write_year(self.root, 'felt', '2025', [
+            make_comp('comp-gone', self.PDF_URL, BANE_PDF_RESULTS),
+        ])
+
+        def fetch(url):
+            raise _http_error(410)
+
+        summary = run({'full_scan': True, 'year': '2025', 'branch': 'felt',
+                       'dry_run': False}, fetch_pdf=fetch, root=self.root)
+        self.assertEqual(summary['gone'], 1)
+        self.assertEqual(summary['failed'], 0)
+        self.assertEqual(summary['quarantined'], 0)
+        path = bundle_path('felt', 2025, root=self.root)
+        self.assertTrue(os.path.exists(path))
+        self.assertNotIn('comp-gone', load_bundle(path)['comps'])
+
+    def test_fetch_500_still_fails(self):
+        write_year(self.root, 'felt', '2025', [
+            make_comp('comp-500', self.PDF_URL, BANE_PDF_RESULTS),
+        ])
+
+        def fetch(url):
+            raise _http_error(500)
+
+        summary = run({'full_scan': True, 'year': '2025', 'branch': 'felt',
+                       'dry_run': False}, fetch_pdf=fetch, root=self.root)
+        self.assertEqual(summary['failed'], 1)
+        self.assertEqual(summary['gone'], 0)
+
+    def test_fetch_connection_error_still_fails(self):
+        write_year(self.root, 'felt', '2025', [
+            make_comp('comp-conn', self.PDF_URL, BANE_PDF_RESULTS),
+        ])
+
+        def fetch(url):
+            raise OSError('connection refused')
+
+        summary = run({'full_scan': True, 'year': '2025', 'branch': 'felt',
+                       'dry_run': False}, fetch_pdf=fetch, root=self.root)
+        self.assertEqual(summary['failed'], 1)
+        self.assertEqual(summary['gone'], 0)
 
 
 class MestereIndex(unittest.TestCase):
@@ -610,18 +678,46 @@ class EtagSweep(unittest.TestCase):
                  for r in c['rows']}
         self.assertIn('Gustav Tisthamar', names)
 
-    def test_error_status_counted_as_failed(self):
+    def test_404_counted_as_gone(self):
         self._run_once()
+        before = self._detail()
 
         def conditional(url, etag):
             return 404, b'', None
 
         summary = run_sweep({'full_scan': True, 'year': '2025', 'branch': 'felt'},
                             fetch_conditional=conditional, root=self.root)
-        self.assertEqual(summary['checked'], 1)
-        self.assertEqual(summary['failed'], 1)
+        self.assertEqual(summary['gone'], 1)
+        self.assertEqual(summary['failed'], 0)
         self.assertEqual(summary['changed'], 0)
         self.assertEqual(summary['re-parsed'], 0)
+        self.assertEqual(self._detail(), before)  # detail untouched
+
+    def test_410_counted_as_gone(self):
+        self._run_once()
+        before = self._detail()
+
+        def conditional(url, etag):
+            return 410, b'', None
+
+        summary = run_sweep({'full_scan': True, 'year': '2025', 'branch': 'felt'},
+                            fetch_conditional=conditional, root=self.root)
+        self.assertEqual(summary['gone'], 1)
+        self.assertEqual(summary['failed'], 0)
+        self.assertEqual(summary['changed'], 0)
+        self.assertEqual(summary['re-parsed'], 0)
+        self.assertEqual(self._detail(), before)
+
+    def test_500_counted_as_failed(self):
+        self._run_once()
+
+        def conditional(url, etag):
+            return 500, b'', None
+
+        summary = run_sweep({'full_scan': True, 'year': '2025', 'branch': 'felt'},
+                            fetch_conditional=conditional, root=self.root)
+        self.assertEqual(summary['failed'], 1)
+        self.assertEqual(summary['gone'], 0)
 
     def test_missing_etag_treated_as_changed_once(self):
         self._run_once()
