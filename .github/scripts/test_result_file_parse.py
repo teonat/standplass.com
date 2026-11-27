@@ -3385,6 +3385,16 @@ class ParseMegalinkDispatch(unittest.TestCase):
         self.assertTrue(detail['ovelser'])
 
 
+class StripLeadingMedal(unittest.TestCase):
+    def test_name_starting_like_a_medal_stays_a_name(self):
+        # 'Gullbrand' begins with 'Gull' but continues lowercase — the
+        # fused-medal split must not fire on it
+        from result_file_parse import _strip_leading_medal
+        medal, rest = _strip_leading_medal(['Gullbrand', 'Jan'])
+        self.assertIsNone(medal)
+        self.assertEqual(rest, ['Gullbrand', 'Jan'])
+
+
 class ParseMegalinkPremieringSilhuett(unittest.TestCase):
     """megalink-premiering family, silhuett NM 2021: the finale
     sections ('Resultater fra Finaler og Norgesmester …') become a
@@ -3445,6 +3455,20 @@ class ParseMegalinkPremieringSilhuett(unittest.TestCase):
                               f'{klasse} pos {row.get("pos")}')
             if len(rows) > 3:
                 self.assertNotIn('medal', rows[3])
+
+    def test_v73_participation_marker_row_attaches(self):
+        # '1 Peter Hirth Nedre Eiker Pk 79 57 56 80 70 61 403 Kr 165
+        # 0x *NNCC' — the trailing participation marker ('No National
+        # Championship Contender', per the file's own Forkortelser
+        # legend) must not cost the row its place
+        rows = find_class(self.detail, 'Rapid Fire Pistol', 'V73')['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['name'], 'Peter Hirth')
+        self.assertEqual(rows[0]['club'], 'Nedre Eiker Pk')
+        self.assertEqual(rows[0]['sum'], 403)
+        self.assertEqual(rows[0]['premie'], 165)
+        self.assertEqual(rows[0]['ix'], 0)
+        self.assertIs(rows[0]['nncc'], True)
 
     def test_person_ids_attach(self):
         from result_file_matching import attach_person_ids
@@ -3596,6 +3620,33 @@ class ParseMegalinkPremieringNm2022(unittest.TestCase):
         rows = find_class(detail, 'Finpistol', 'M')['rows']
         matched = [r for r in rows if r.get('personId')]
         self.assertGreaterEqual(len(matched), 30)
+
+
+class ParseMegalinkPremieringHyphenatedSurnames(unittest.TestCase):
+    """Flipped surnames capitalize per hyphen segment: 'Berven-Hanssen'
+    must stay 'Berven-Hanssen' (str.capitalize would lowercase the
+    segment after the hyphen). Klasse rows print the surname in normal
+    case; St.nr FINALE tables print it in caps."""
+
+    def test_klasse_row_surname(self):
+        detail = parse_megalink(
+            'St.nr\n'
+            'Klasse V55 25m Grovpistol\n'
+            '2 Berven-Hanssen Bjørn Sola Pk 281 93 94 94 562 2x')
+        row = detail['ovelser'][0]['classes'][0]['rows'][0]
+        self.assertEqual(row['name'], 'Bjørn Berven-Hanssen')
+        self.assertEqual(row['club'], 'Sola Pk')
+        self.assertEqual(row['delsum'], 281)
+        self.assertEqual(row['sum'], 562)
+
+    def test_stnr_finale_row_caps_surname(self):
+        detail = parse_megalink(
+            '25M PISTOL JK\n'
+            'FINALE\n'
+            'Nr St.nr Navn Forening Ser 1 Ser 2 Totalt\n'
+            '1 12 CARL-FREDERIK Mariell Oslo Pk 8 4 12')
+        row = detail['ovelser'][0]['classes'][0]['rows'][0]
+        self.assertEqual(row['name'], 'Mariell Carl-Frederik')
 
 
 class ParseInrxCommaClub(unittest.TestCase):

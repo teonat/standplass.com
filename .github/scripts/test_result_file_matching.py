@@ -148,6 +148,67 @@ class AttachPersonIds(unittest.TestCase):
         self.assertEqual(row['personId'], 'p1')
 
 
+class SurnameFlipRetry(unittest.TestCase):
+    """The megalink-premiering parser flips every row's name order on
+    a file-wide 'St.nr' heuristic; a few source rows print given-first
+    inside otherwise surname-first files and end up transposed. Those
+    rows retry the match with the token order flipped and take the
+    API-confirmed order as their name. Other generators never flip —
+    their names print as-is."""
+
+    API = [
+        {'personId': 'p1', 'name': 'Gunnar Lier',
+         'club': 'Oslo Feltskyttere'},
+        {'personId': 'p2', 'name': 'Tore Vrålstad',
+         'club': 'Greipstad Pistolklubb'},
+        {'personId': 'p3', 'name': 'Andreassen Gunnar Lier',
+         'club': 'Oslo Feltskyttere'},
+    ]
+
+    @staticmethod
+    def detail(generator, name):
+        detail = ovelse_detail([
+            {'name': name, 'club': 'Oslo Feltskyttere',
+             'series': [], 'ix': 3, 'sum': 524},
+        ])
+        detail['generator'] = generator
+        return detail
+
+    @staticmethod
+    def row(detail):
+        return detail['ovelser'][0]['classes'][0]['rows'][0]
+
+    def test_mis_flipped_row_retries_reversed_and_takes_api_order(self):
+        detail = self.detail('megalink-premiering', 'Lier Gunnar')
+        attach_person_ids(detail, self.API)
+        row = self.row(detail)
+        self.assertEqual(row['personId'], 'p1')
+        self.assertEqual(row['name'], 'Gunnar Lier')
+
+    def test_other_generators_do_not_flip(self):
+        detail = self.detail('megalink', 'Lier Gunnar')
+        attach_person_ids(detail, self.API)
+        row = self.row(detail)
+        self.assertNotIn('personId', row)
+        self.assertEqual(row['name'], 'Lier Gunnar')
+
+    def test_three_token_names_do_not_flip(self):
+        # the exact reversal of this three-token name exists in the
+        # API — the two-token gate must keep it from matching
+        detail = self.detail('megalink-premiering', 'Lier Gunnar Andreassen')
+        attach_person_ids(detail, self.API)
+        row = self.row(detail)
+        self.assertNotIn('personId', row)
+        self.assertEqual(row['name'], 'Lier Gunnar Andreassen')
+
+    def test_direct_match_wins_over_flip(self):
+        detail = self.detail('megalink-premiering', 'Tore Vrålstad')
+        attach_person_ids(detail, self.API)
+        row = self.row(detail)
+        self.assertEqual(row['personId'], 'p2')
+        self.assertEqual(row['name'], 'Tore Vrålstad')
+
+
 class ClubTailStrip(unittest.TestCase):
     API = [
         {'personId': 'p1', 'name': 'Håvard Ellingsen',

@@ -332,7 +332,7 @@ def _flip_surname_first(name):
     tokens = name.split()
     if not tokens or not _plainno_surname_first(tokens[0]):
         return name
-    surname = tokens[0].rstrip(',').capitalize()
+    surname = _cap_surname(tokens[0].rstrip(','))
     given = tokens[1:]
     return ' '.join(given + [surname]) if given else surname
 
@@ -885,6 +885,13 @@ def _split_name_club(tokens):
             and tokens[-3][0].isupper()):
         return ' '.join(tokens[:-3]), ' '.join(tokens[-3:])
     return ' '.join(tokens), None
+
+
+def _cap_surname(token):
+    """Capitalize a flipped surname per hyphen segment:
+    'Berven-Hanssen'/'BERVEN-HANSSEN' → 'Berven-Hanssen'
+    (str.capitalize would lowercase everything after the hyphen)."""
+    return '-'.join(part.capitalize() for part in token.split('-'))
 
 
 def _looks_like_club(tokens):
@@ -2560,15 +2567,17 @@ def _champ_klasse_split(body):
 
 def _champ_row(line, surname_first, check_sum=True):
     """One '<pos> <name/club region> [class letter] [delsum]
-    <series…> <sum> [Kr premie] [<n>x ix]' table row.
+    <series…> <sum> [Kr premie] [<n>x ix] [*NNCC]' table row.
 
     Returns (row, class_letter_or_None); the letter is the short
     non-club token the finale layouts print after the club ('… Bærum
     Pk Å 2 4 …'). The delsum (Grovpistol-style part totals, always
-    >100 while series values stay ≤100) rides before the series.
-    Rows whose series do not sum to the printed total drop — except
-    in finale tables, where handicap scoring can beat the series sum
-    (check_sum=False)."""
+    >100 while series values stay ≤100) rides before the series. The
+    trailing '*NNCC' participation marker (No National Championship
+    Contender, per the files' Forkortelser legend) is captured as the
+    row's nncc flag. Rows whose series do not sum to the printed
+    total drop — except in finale tables, where handicap scoring can
+    beat the series sum (check_sum=False)."""
     match = re.match(r'^(\d+) (.+)$', line)
     if not match:
         return None, None
@@ -2576,8 +2585,13 @@ def _champ_row(line, surname_first, check_sum=True):
     if not tokens:
         return None, None
     ix = premie = None
+    nncc = False
     while tokens:
         last = tokens[-1]
+        if len(last) > 1 and last.startswith('*') and last[1:].isalpha():
+            nncc = True
+            tokens.pop()
+            continue
         if ix is None and _CHAMP_IX.fullmatch(last):
             ix = int(last[:-1])
             tokens.pop()
@@ -2617,7 +2631,7 @@ def _champ_row(line, surname_first, check_sum=True):
             return None, None
     row = {'pos': int(match.group(1))}
     if surname_first:
-        surname = region[0].capitalize()
+        surname = _cap_surname(region[0])
         given, club = _split_name_club(region[1:])
         if not given:
             return None, None
@@ -2637,6 +2651,8 @@ def _champ_row(line, surname_first, check_sum=True):
         row['ix'] = ix
     if premie is not None:
         row['premie'] = premie
+    if nncc:
+        row['nncc'] = True
     return row, letter
 
 
@@ -2662,7 +2678,7 @@ def _champ_stnr_row(line):
     series = [int(t) for t in numerics[:-1]]
     if sum(series) != total:
         return None
-    surname = region[0].capitalize()
+    surname = _cap_surname(region[0])
     given, club = _split_name_club(region[1:])
     if not given:
         return None
@@ -2910,7 +2926,7 @@ def parse_megalink(text):
         if sum(sub for _, _, sub in groups) != total:
             return
         region = person['region']
-        surname = region[0].capitalize()
+        surname = _cap_surname(region[0])
         given, club = _split_name_club(region[1:])
         if not given:
             return
