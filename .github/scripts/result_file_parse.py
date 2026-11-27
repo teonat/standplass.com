@@ -30,6 +30,9 @@ _LAG_OVELSE = re.compile(r'^(?:(?:KM|DM) )?(?:Mix-)?[Ll]ag: ')
 _SERIES_CELL = re.compile(r'^(\d+)(?:/(\d+))?$')
 _SERIES_PAIR = re.compile(r'^\d+/\d+$')
 _PREMIE_CELL = re.compile(r'^\*?(\d+)$')
+# NM-finals classes print a comma-decimal finale score ('22,0')
+# between the sum and the premie.
+_FINALE_CELL = re.compile(r'\d+,\d+')
 _LAG_MEMBER = re.compile(r'^(?P<name>.+) \((?P<klasse>[^)]+)\) (?P<ix>\d+) (?P<sum>\d+)$')
 
 _MEDALS = ('Gull', 'Sølv', 'Bronse')
@@ -884,6 +887,21 @@ def _split_name_club(tokens):
     return ' '.join(tokens), None
 
 
+def _looks_like_club(tokens):
+    """True when the tokens carry a club marker — the suffix words,
+    acronyms, dotted abbreviations, and NOP branches that
+    _split_name_club anchors its split on."""
+    for tok in tokens:
+        low = tok.lower().rstrip(',')
+        if low.endswith(_CLUB_ENDINGS) or low in _CLUB_ACRONYMS:
+            return True
+        if tok == 'NOP' or tok.startswith('NOP-'):
+            return True
+        if _is_dotted_club_abbr(tok):
+            return True
+    return False
+
+
 def _parse_table_header(line):
     """Parse '<øvelse> :: Klasse <klasse> 1 2 … N iX Sum [cols]'.
 
@@ -896,6 +914,11 @@ def _parse_table_header(line):
         return None
     ovelse = match.group(1).strip()
     tokens = match.group(2).split()
+    if 'iX' not in tokens:
+        # NM-finals exports fuse the enumeration tail into one token
+        # ('… 5 6 iXSum Premie'); normalize before the iX anchor
+        tokens = [piece for tok in tokens
+                  for piece in tok.replace('iXSum', 'iX Sum').split()]
     if 'iX' not in tokens:
         return None
     ix_at = tokens.index('iX')
@@ -919,10 +942,118 @@ def _parse_table_header(line):
     return ovelse, ' '.join(head), n_series, trailing_cols
 
 
+def _split_digit_run(token, k, remaining, max_val):
+    """Split one fused digit run into exactly k series values.
+
+    Every part must stay ≤ max_val and the parts must sum to
+    `remaining` (the row total minus the cells already parsed). A
+    unique split wins; zero or several candidates reject — a wrong
+    split is never guessed at.
+    """
+    solutions = []
+
+    def walk(pos, acc, acc_sum):
+        if len(acc) == k:
+            if pos == len(token) and acc_sum == remaining:
+                solutions.append(list(acc))
+            return
+        if len(token) - pos < k - len(acc) or acc_sum >= remaining:
+            return
+        value = 0
+        for end in range(pos + 1, len(token) + 1):
+            value = value * 10 + int(token[end - 1])
+            if value > max_val or value > remaining - acc_sum:
+                break
+            walk(end, acc + [value], acc_sum + value)
+
+    walk(0, [], 0)
+    return solutions[0] if len(solutions) == 1 else None
+
+
+def _split_fixed_width(token, n, total):
+    """Split a fixed-width fused digit run into n parts.
+
+    The NM-finals lag blobs fuse because the printer emits
+    constant-width columns; when the length divides evenly the split
+    is the printed one, validated against the team total.
+    """
+    if len(token) % n:
+        return None
+    width = len(token) // n
+    parts = [int(token[i * width:(i + 1) * width]) for i in range(n)]
+    return parts if sum(parts) == total else None
+
+
+def _series_cells_and_region(rest, n_series, total):
+    """Slice the series cells and the name/club region from a row
+    tail; ix and sum are still in `rest`.
+
+    Standard shape first: exactly n_series series tokens before
+    them. Returns (cells, region) or (None, None).
+    """
+    if len(rest) >= n_series + 3:
+        series_toks = rest[len(rest) - n_series - 2: len(rest) - 2]
+        if all(_SERIES_CELL.match(t) for t in series_toks):
+            cells = []
+            for token in series_toks:
+                match = _SERIES_CELL.match(token)
+                cells.append([int(match.group(1)),
+                              int(match.group(2)) if match.group(2) else None])
+            return cells, rest[:len(rest) - n_series - 2]
+    return _fused_series_and_region(rest, n_series, total)
+
+
+def _fused_series_and_region(rest, n_series, total):
+    """Fallback for rows whose series digits fused into one token.
+
+    NM-finals exports print two series values as one digit run
+    ('95 94 92 97 99100' = … 99|100), leaving the tail one token
+    short. The series region is the maximal run of series-shaped
+    tokens immediately left of ix; when it is short, exactly one
+    over-long digit run (≥4 digits — series values are at most
+    three) must split into the missing values, arithmetically
+    validated: every part ≤ 100 and the whole series summing to the
+    row total.
+    """
+    body = rest[:-2]
+    end = len(body)
+    while end > 0 and _SERIES_CELL.match(body[end - 1]):
+        end -= 1
+    series_toks = body[end:]
+    region = body[:end]
+    short = n_series - len(series_toks)
+    if not region or not series_toks or short < 1:
+        return None, None
+    runs = [t for t in series_toks if t.isdigit() and len(t) >= 4]
+    if len(runs) != 1:
+        return None, None
+    others = 0
+    for token in series_toks:
+        if token == runs[0]:
+            continue
+        match = _SERIES_CELL.match(token)
+        if not match:
+            return None, None
+        others += int(match.group(1))
+    parts = _split_digit_run(runs[0], short + 1, total - others, 100)
+    if parts is None:
+        return None, None
+    cells = []
+    for token in series_toks:
+        if token == runs[0]:
+            cells.extend([[part, None] for part in parts])
+        else:
+            match = _SERIES_CELL.match(token)
+            cells.append([int(match.group(1)),
+                          int(match.group(2)) if match.group(2) else None])
+    return cells, region
+
+
 def _parse_row_tail(tokens, n_series, has_oppr, with_premie):
     """Pop the known tail off a row; returns None when it does not fit.
 
-    Returns (premie, oppr, ix, sum, series_cells, region_tokens).
+    Returns (premie, oppr, ix, sum, series_cells, region_tokens,
+    finale).
 
     Some inrX versions print an omsk column the header names 'Omsk' —
     or omits from the header entirely while rows still carry it — as a
@@ -939,6 +1070,10 @@ def _parse_row_tail(tokens, n_series, has_oppr, with_premie):
         if not match:
             return None
         premie = int(match.group(1))
+        rest.pop()
+    finale = None
+    if rest and _FINALE_CELL.fullmatch(rest[-1]):
+        finale = float(rest[-1].replace(',', '.'))
         rest.pop()
     # A bare numeric omsk count after the sum shifts the whole tail:
     # without the pop the count reads as sum, the real sum as ix, and
@@ -963,23 +1098,18 @@ def _parse_row_tail(tokens, n_series, has_oppr, with_premie):
     elif has_oppr and not rest[-1].isdigit():
         oppr = rest[-1]
         rest.pop()
-    if len(rest) < n_series + 3:  # region (>=1 word) + series + ix + sum
+    # region (>=1 word) + series + ix + sum; the fused-series
+    # fallback may run one token short of the standard count
+    if len(rest) < n_series + 2:
         return None
     sum_tok, ix_tok = rest[-1], rest[-2]
     if not (sum_tok.isdigit() and ix_tok.isdigit()):
         return None
-    series_toks = rest[len(rest) - n_series - 2: len(rest) - 2]
-    cells = []
-    for token in series_toks:
-        match = _SERIES_CELL.match(token)
-        if not match:
-            return None
-        cells.append([int(match.group(1)),
-                      int(match.group(2)) if match.group(2) else None])
-    region = rest[:len(rest) - n_series - 2]
-    if not region:
+    cells, region = _series_cells_and_region(rest, n_series, int(sum_tok))
+    if cells is None:
         return None
-    return premie, oppr, int(ix_tok), int(sum_tok), cells, region
+    return (premie, oppr, int(ix_tok), int(sum_tok), cells, region,
+            finale)
 
 
 # Trailing status tokens. inrX prints DNF/DNS bare; a disqualified
@@ -995,16 +1125,37 @@ def _status_token(token):
     return None
 
 
+def _strip_leading_medal(tokens):
+    """Pop a leading medal word from a row's tokens.
+
+    NM-finals exports print the word fused onto the name with no
+    space ('BronseAileen'); the fused form only counts when the
+    remainder continues with an uppercase letter, so a name like
+    'Gullbrand' stays a name. Returns (medal_or_None, remaining).
+    """
+    if not tokens:
+        return None, tokens
+    first = tokens[0]
+    if first in _MEDALS:
+        return first, tokens[1:]
+    for medal in _MEDALS:
+        if (first.startswith(medal) and len(first) > len(medal)
+                and first[len(medal)].isupper()):
+            return medal, [first[len(medal):]] + list(tokens[1:])
+    return None, tokens
+
+
 def _parse_row(line, n_series, has_oppr, has_premie, allow_medal=False):
     """Parse one table row; returns None for lines that are not rows."""
     tokens = line.split()
     if len(tokens) < n_series + 3:
         return None
     row = {}
-    if allow_medal and tokens[0] in _MEDALS:
-        row['medal'] = tokens[0]
-        tokens = tokens[1:]
-    elif tokens[0].isdigit():
+    if allow_medal:
+        medal, tokens = _strip_leading_medal(tokens)
+        if medal:
+            row['medal'] = medal
+    if tokens and tokens[0].isdigit():
         row['pos'] = int(tokens[0])
         tokens = tokens[1:]
     status = _status_token(tokens[-1])
@@ -1018,7 +1169,7 @@ def _parse_row(line, n_series, has_oppr, has_premie, allow_medal=False):
             break
     if tail is None:
         return None
-    premie, oppr, ix, total, cells, region = tail
+    premie, oppr, ix, total, cells, region, finale = tail
     name, club = _split_name_club(region)
     if not name:
         return None
@@ -1032,6 +1183,8 @@ def _parse_row(line, n_series, has_oppr, has_premie, allow_medal=False):
         row['oppr'] = oppr
     if premie is not None:
         row['premie'] = premie
+    if finale is not None:
+        row['finale'] = finale
     return row
 
 
@@ -1056,27 +1209,40 @@ def _parse_lag_line(line, n_series, entry):
     if status:
         tokens = tokens[:-1]
     team = {}
-    if tokens[0] in _MEDALS:
-        team['medal'] = tokens[0]
-        tokens = tokens[1:]
-    elif tokens[0].isdigit():
+    medal, tokens = _strip_leading_medal(tokens)
+    if medal:
+        team['medal'] = medal
+    elif tokens and tokens[0].isdigit():
         team['pos'] = int(tokens[0])
         tokens = tokens[1:]
     elif not status:
         return
+    if len(tokens) < 3 or not (tokens[-1].isdigit()
+                                and tokens[-2].isdigit()):
+        return
     need = n_series + 2
-    if len(tokens) < need + 1:
+    if len(tokens) >= need + 1 and all(
+            _SERIES_CELL.match(t) for t in tokens[-need:]):
+        team['team'] = ' '.join(tokens[:-need])
+        team['series'] = [
+            [int(c.group(1)), int(c.group(2)) if c.group(2) else None]
+            for c in (_SERIES_CELL.match(t) for t in tokens[-need:-2])
+        ]
+    elif (len(tokens) >= 4 and len(tokens[-3]) > n_series
+          and tokens[-3].isdigit()):
+        # NM-finals lag rows fuse every per-series team total into
+        # one fixed-width digit run ('Gull Sola K 259261262271271285
+        # 30 1609'); split arithmetically against the team total.
+        parts = _split_fixed_width(tokens[-3], n_series, int(tokens[-1]))
+        if parts is None:
+            parts = _split_digit_run(tokens[-3], n_series,
+                                     int(tokens[-1]), 999)
+        if parts is None:
+            return
+        team['team'] = ' '.join(tokens[:-3])
+        team['series'] = [[part, None] for part in parts]
+    else:
         return
-    cells = [_SERIES_CELL.match(t) for t in tokens[-need:]]
-    if not all(cells):
-        return
-    if not (tokens[-1].isdigit() and tokens[-2].isdigit()):
-        return
-    team['team'] = ' '.join(tokens[:-need])
-    team['series'] = [
-        [int(c.group(1)), int(c.group(2)) if c.group(2) else None]
-        for c in cells[:-2]
-    ]
     team['ix'] = int(tokens[-2])
     team['sum'] = int(tokens[-1])
     team['members'] = []
@@ -2444,6 +2610,51 @@ def _champ_entry(entries, navn, klasse, rows_key):
     return entry
 
 
+def _wrap_fragment(line):
+    """A wordy non-row line: candidate half of a name or club that
+    inrX wrapped around the row line. Headers, footers and lag
+    section titles never qualify."""
+    if not line or ':: Klasse' in line:
+        return False
+    if _INRX_FOOTER.search(line) or line.startswith(('www.', 'Lag:')):
+        return False
+    return any(ch.isalpha() for ch in line)
+
+
+def _apply_wrap(row, above, below):
+    """Recover a wrapped name/club pair around an already-parsed row.
+
+    inrX wraps long names and long club names around the row line
+    itself; the row line then carries only the other half (the
+    region parses as a bare name, or as a bare club). Exactly one
+    side carries a club marker — the same anchors _split_name_club
+    splits on — and the fragments rejoin into the other field. A DSQ
+    citation riding the fragments ('DSQ(…' / '(DSQ…)') lands on the
+    row's status. Sandwiches that stay ambiguous (both or neither
+    side club-like) or rows that already carry their club are left
+    exactly as parsed.
+    """
+    if row.get('club') is not None:
+        return
+    dsq = 'DSQ' in above or 'DSQ' in below
+    above = re.sub(r'\s*(?:DSQ\(|\(DSQ).*$', '', above).strip()
+    below = re.sub(r'\s*(?:DSQ\(|\(DSQ).*$', '', below).strip()
+    fragments = (above + ' ' + below).split()
+    region = row.get('name', '').split()
+    if not fragments or not region:
+        return
+    fragments_club = _looks_like_club(fragments)
+    if fragments_club == _looks_like_club(region):
+        return
+    if fragments_club:
+        row['club'] = ' '.join(fragments)
+    else:
+        row['club'] = row['name']
+        row['name'] = ' '.join(fragments)
+    if dsq and not row.get('status'):
+        row['status'] = 'DSQ'
+
+
 def parse_inrx(text):
     """Parse inrX-generator text into the detail-file shape."""
     detail = {}
@@ -2463,8 +2674,13 @@ def parse_inrx(text):
         'dm': {'sections': [], 'lag': []},
     }
     current = None  # ('rows', entry, n, has_oppr, has_premie) | ('lag', entry, n)
-    for line in text.split('\n'):
-        line = line.strip()
+    # A wordy non-row line may be half of a name/club that inrX
+    # wrapped around the row line (pdfplumber interleaves the
+    # fragments); hold it until the next row line decides.
+    pending_wrap = None
+    lines = text.split('\n')
+    for idx, raw in enumerate(lines):
+        line = raw.strip()
         if not line:
             continue
         header = _parse_table_header(line)
@@ -2507,16 +2723,27 @@ def parse_inrx(text):
                         'rows', class_dict, n_series, has_oppr,
                         has_premie, True,
                     )
+            pending_wrap = None
             continue
         if current is None:
             continue
         if current[0] == 'lag':
             _parse_lag_line(line, current[2], current[1])
+            continue
+        _, sink, n_series, has_oppr, has_premie, allow_medal = current
+        row = _parse_row(line, n_series, has_oppr, has_premie, allow_medal)
+        if row is not None:
+            nxt = lines[idx + 1].strip() if idx + 1 < len(lines) else ''
+            if (pending_wrap is not None and _wrap_fragment(nxt)
+                    and _parse_row(nxt, n_series, has_oppr, has_premie,
+                                   allow_medal) is None):
+                _apply_wrap(row, pending_wrap, nxt)
+            pending_wrap = None
+            sink['rows'].append(row)
+        elif _wrap_fragment(line):
+            pending_wrap = line
         else:
-            _, sink, n_series, has_oppr, has_premie, allow_medal = current
-            row = _parse_row(line, n_series, has_oppr, has_premie, allow_medal)
-            if row is not None:
-                sink['rows'].append(row)
+            pending_wrap = None
     detail['ovelser'] = ovelser
     for key, champ in champs.items():
         if champ['sections'] or champ['lag']:

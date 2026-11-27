@@ -3482,6 +3482,164 @@ class ParseInrxDsq(unittest.TestCase):
                           'Sonja Lillesand'])
 
 
+class ParseInrxNmFinals2026(unittest.TestCase):
+    """2026 bane-NM finals layout (inrx-nm-finals.pdf = NM Finpistol
+    2026, inrX 1.9.1.0): headers print the enumeration tail fused
+    ('… 5 6 iXSum Premie'), the Jk/K classes carry a comma-decimal
+    Finale column between sum and premie, the Bronze medal word fuses
+    to the following name ('BronseAileen'), series digits fuse (person
+    pairs like '99100' = 99|100 and whole-team lag blobs of 3-digit
+    columns), and long names/clubs wrap around the row line so
+    pdfplumber interleaves the fragments.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_inrx(fixture_text('inrx-nm-finals.pdf'))
+
+    @staticmethod
+    def _klass(detail, ovelse, klasse):
+        o = next(o for o in detail['ovelser'] if o['navn'] == ovelse)
+        return next(c for c in o['classes'] if c['klasse'] == klasse)
+
+    def test_fused_ixsum_headers_parse(self):
+        self.assertEqual([o['navn'] for o in self.detail['ovelser']],
+                         ['Finpistol', 'Lag: Finpistol'])
+        finp = next(o for o in self.detail['ovelser']
+                    if o['navn'] == 'Finpistol')
+        self.assertEqual(
+            [c['klasse'] for c in finp['classes']],
+            ['U-NM', 'Jk', 'Jm', 'K', 'M', 'V55', 'V65', 'V73', 'SH1-P1'])
+        lag = next(o for o in self.detail['ovelser']
+                   if o['navn'] == 'Lag: Finpistol')
+        self.assertEqual([c['klasse'] for c in lag['classes']],
+                         ['K', 'Å', 'V'])
+
+    def test_u_nm_medal_rows_and_fused_bronse(self):
+        gull = find_row(self.detail, 'Finpistol', 'U-NM', 'Iver Aamold Olden')
+        self.assertEqual(gull['medal'], 'Gull')
+        self.assertEqual(gull['club'], 'Trondheim Sportsskyttere')
+        self.assertEqual(gull['series'],
+                         [[83, None], [75, None], [68, None],
+                          [86, None], [77, None], [67, None]])
+        self.assertEqual(gull['ix'], 3)
+        self.assertEqual(gull['sum'], 456)
+        self.assertEqual(gull['premie'], 390)
+        # 'BronseAileen' — the medal word fuses onto the name
+        bronse = find_row(self.detail, 'Finpistol', 'U-NM', 'Aileen Helland')
+        self.assertEqual(bronse['medal'], 'Bronse')
+        self.assertEqual(bronse['name'], 'Aileen Helland')
+        self.assertEqual(bronse['club'], 'Egersund Pistolklubb')
+        self.assertEqual(bronse['sum'], 397)
+        self.assertNotIn('premie', bronse)
+
+    def test_jk_finale_column(self):
+        rows = self._klass(self.detail, 'Finpistol', 'Jk')['rows']
+        self.assertEqual(len(rows), 3)
+        gull = rows[0]
+        self.assertEqual(gull['medal'], 'Gull')
+        self.assertEqual(gull['name'], 'Nandika Ramkumar')
+        self.assertEqual(gull['club'], 'Sola Pistolklubb')
+        self.assertEqual(gull['sum'], 541)
+        self.assertEqual(gull['ix'], 9)
+        self.assertEqual(gull['finale'], 22.0)
+        self.assertEqual(gull['premie'], 390)
+        # bronze row: finale value but no premie
+        self.assertEqual(rows[2]['name'], 'Sigrid Lorentzen')
+        self.assertEqual(rows[2]['finale'], 8.0)
+        self.assertNotIn('premie', rows[2])
+
+    def test_k_fused_series_pair_and_star_premie(self):
+        rows = self._klass(self.detail, 'Finpistol', 'K')['rows']
+        # 30 ranked (8 of them with finale scores) + 2 DNS
+        self.assertEqual(len(rows), 32)
+        # 'BronseAne Bjørkås Torgersen … 95 94 92 97 99100 16 577
+        # 22,0 *1596': fused medal word, '99100' = 99|100 fused series
+        # pair, the finale column and a star-prefixed premie — four
+        # quirks chained on one row
+        torgersen = find_row(self.detail, 'Finpistol', 'K',
+                             'Ane Bjørkås Torgersen')
+        self.assertEqual(torgersen['medal'], 'Bronse')
+        self.assertEqual(torgersen['club'], 'Sola Pistolklubb')
+        self.assertEqual(torgersen['series'],
+                         [[95, None], [94, None], [92, None],
+                          [97, None], [99, None], [100, None]])
+        self.assertEqual(torgersen['ix'], 16)
+        self.assertEqual(torgersen['sum'], 577)
+        self.assertEqual(torgersen['finale'], 22.0)
+        self.assertEqual(torgersen['premie'], 1596)
+
+    def test_lag_k_teams_from_fused_blob(self):
+        teams = self._klass(self.detail, 'Lag: Finpistol', 'K')['teams']
+        self.assertEqual(len(teams), 3)
+        sola = teams[0]
+        self.assertEqual(sola['medal'], 'Gull')
+        self.assertEqual(sola['team'], 'Sola K')
+        self.assertEqual(sola['series'],
+                         [[259, None], [261, None], [262, None],
+                          [271, None], [271, None], [285, None]])
+        self.assertEqual(sola['ix'], 30)
+        self.assertEqual(sola['sum'], 1609)
+        self.assertEqual([(m['name'], m['klasse'], m['ix'], m['sum'])
+                          for m in sola['members']],
+                         [('Ane Bjørkås Torgersen', 'K', 16, 577),
+                          ('Nandika Ramkumar', 'Jk', 9, 541),
+                          ('Torill Strand', 'K', 5, 491)])
+
+    def test_lag_member_list_survives_page_footer(self):
+        teams = self._klass(self.detail, 'Lag: Finpistol', 'K')['teams']
+        baerum = teams[1]
+        self.assertEqual(baerum['pos'], 2)
+        self.assertEqual(baerum['team'], 'Bærum K')
+        self.assertEqual(baerum['sum'], 1534)
+        # Maria Sølversen's subline prints after the 'inrX … Side 2
+        # av 3' footer — the member list must survive the interruption
+        self.assertEqual([m['name'] for m in baerum['members']],
+                         ['Irene Askeland', 'Tone Hovd Kopås',
+                          'Maria Sølversen'])
+
+    def test_lag_fused_bronse_team_name(self):
+        teams = self._klass(self.detail, 'Lag: Finpistol', 'Å')['teams']
+        self.assertEqual(len(teams), 10)
+        bronse = teams[2]
+        self.assertEqual(bronse['medal'], 'Bronse')
+        self.assertEqual(bronse['team'], 'Bærum A 1')
+        self.assertEqual(bronse['ix'], 32)
+        self.assertEqual(bronse['sum'], 1677)
+        self.assertEqual([m['name'] for m in bronse['members']],
+                         ['Pål Hembre', 'Tim Leo Czternasty Hembre',
+                          'Lasse Hovd'])
+
+    def test_name_wrap_around_row_line(self):
+        # 'Josefine Margreta Krogh' / '18 Aron Skytterklubb, Drammen
+        # 78 …' / 'Berntzen' — the wrapped name fragments must rejoin,
+        # and the region (the club) must not masquerade as the name
+        row = find_row(self.detail, 'Finpistol', 'K',
+                       'Josefine Margreta Krogh Berntzen')
+        self.assertEqual(row['pos'], 18)
+        self.assertEqual(row['club'], 'Aron Skytterklubb, Drammen')
+        self.assertEqual(row['sum'], 501)
+
+    def test_club_wrap_around_row_line(self):
+        row = find_row(self.detail, 'Finpistol', 'V55',
+                       'Erlend Tyldum Stordahl')
+        self.assertEqual(row['pos'], 12)
+        self.assertEqual(row['club'], 'Oslo Kommunale Tjenestemenns Skytterlag')
+        self.assertEqual(row['sum'], 521)
+        dns = find_row(self.detail, 'Finpistol', 'M', 'Sander Løken Berntsen')
+        self.assertEqual(dns['status'], 'DNS')
+        self.assertEqual(dns['club'], 'Oslo Kommunale Tjenestemenns Skytterlag')
+
+    def test_dsq_citation_wrapped_onto_club_lines(self):
+        # 'Hærens Våpentekniske Korps DSQ(ISSF Rule …' / row /
+        # 'Skytterklubb (DSQ))' — the citation rides the wrapped club
+        # fragments; both the club and the status must be recovered
+        row = find_row(self.detail, 'Finpistol', 'V65',
+                      'Petter Normann Aabakken')
+        self.assertEqual(row['club'], 'Hærens Våpentekniske Korps Skytterklubb')
+        self.assertEqual(row['status'], 'DSQ')
+
+
 class ParseBlinkenChampLag(unittest.TestCase):
     """Blinken championship tables ('… (KM …) Deltakere: N' øvelse
     headers, class headers with a Medalje column) and lag tables
