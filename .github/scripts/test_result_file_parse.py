@@ -1046,7 +1046,10 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
         self.assertEqual(sum(counts.values()), 56,
                          'matches Antall deltakere : 56 (53 + 3 DNS)')
 
-    def test_apen_row_1_flipped_surname(self):
+    def test_apen_row_1_flipped_surname_finale_gull(self):
+        # Åpen medals come from the Finaleskyting table (owner ruling);
+        # pos 1 Pål Hembre won Gull in the finale — medal stamped, pos
+        # stays the qualification rank
         row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Pål Hembre')
         self.assertEqual(row['pos'], 1)
         self.assertEqual(row['club'], 'Bærum Pk')
@@ -1057,10 +1060,7 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
         self.assertEqual(row['ix'], 12)
         self.assertEqual(row['sum'], 560)
         self.assertEqual(row['premie'], 934, '822+112 prints as its sum')
-        self.assertEqual(set(row), {'pos', 'name', 'club', 'series',
-                                    'ix', 'sum', 'premie'},
-                         'no medal word and no Finale key — pos 1 gives '
-                         'Gull in the mestere index')
+        self.assertEqual(row['medal'], 'Gull')
 
     def test_apen_row_12(self):
         row = find_row(self.detail, 'Silhuettpistol', 'Åpen', 'Roar Hembre')
@@ -1130,6 +1130,74 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
         self.assertNotIn(20, [r['sum'] for r in apen])
         self.assertNotIn(17, [r['sum'] for r in apen])
 
+    def test_apen_finale_medals_override_qualification_pos(self):
+        # Åpen finale: 1 Pål Hembre Gull, 2 Mattis Czternasty Hembre
+        # Sølv, 3 Lasse Hovd Bronse — stamped on the matching qual rows
+        # (pos 1/5/6); qual pos 2/3 (no finale medal) get medal: False
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')
+        by_pos = {r['pos']: r for r in apen['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+        self.assertEqual(by_pos[1]['name'], 'Pål Hembre')
+        self.assertEqual(by_pos[2]['medal'], False,
+                         'Jenssen qual pos 2 did not medal in finale')
+        self.assertEqual(by_pos[3]['medal'], False,
+                         'Yastrebov qual pos 3 did not medal in finale')
+        self.assertEqual(by_pos[5]['medal'], 'Sølv')
+        self.assertEqual(by_pos[5]['name'], 'Mattis Czternasty Hembre')
+        self.assertEqual(by_pos[6]['medal'], 'Bronse')
+        self.assertEqual(by_pos[6]['name'], 'Lasse Hovd')
+
+    def test_junior_finale_medals_override_qualification_pos(self):
+        # Junior finale: 1 Hans Wang Nøstvold Gull, 2 Ane Bjørkås
+        # Torgersen Sølv, 3 Even Lien Akre Bronse — qual pos 3/2/4;
+        # qual pos 1 (Sondre Risan Haltvik) gets medal: False
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')
+        by_pos = {r['pos']: r for r in junior['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], False,
+                         'Haltvik qual pos 1 did not medal in finale')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(by_pos[3]['medal'], 'Gull')
+        self.assertEqual(by_pos[3]['name'], 'Hans Wang Nøstvold')
+        self.assertEqual(by_pos[4]['medal'], 'Bronse')
+        self.assertEqual(by_pos[4]['name'], 'Even Lien Akre')
+
+    def test_v55_in_table_medals_untouched_by_finale_stamp(self):
+        # V55 has no finale section — its printed in-table medals stay
+        row = find_row(self.detail, 'Silhuettpistol', 'V55',
+                       'Ingunn Marie Engelsen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_mestere_index_nm_sections_from_finale(self):
+        # _classify podiums = the finale's three, not qualification's;
+        # the qual top-3 who didn't medal are suppressed (medal: False)
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        self.assertEqual([(s['ovelse'], s['klasse'])
+                          for s in sections['nm']],
+                         [('Silhuettpistol', 'Åpen'),
+                          ('Silhuettpistol', 'Junior'),
+                          ('Silhuettpistol', 'V55'),
+                          ('Silhuettpistol', 'V65'),
+                          ('Silhuettpistol', 'V73')])
+        apen = sections['nm'][0]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in apen['podium']),
+            [('Bronse', 'Lasse Hovd'),
+             ('Gull', 'Pål Hembre'),
+             ('Sølv', 'Mattis Czternasty Hembre')])
+        self.assertEqual(len(apen['podium']), 3,
+                         'no duplicate Gull from pos-1 Hembre')
+        junior = sections['nm'][1]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in junior['podium']),
+            [('Bronse', 'Even Lien Akre'),
+             ('Gull', 'Hans Wang Nøstvold'),
+             ('Sølv', 'Ane Bjørkås Torgersen')])
+        self.assertEqual(len(junior['podium']), 3,
+                         'no duplicate Gull from pos-1 Haltvik')
+
     def test_lag_øvelse_and_comma_member(self):
         teams = find_lag(self.detail,
                          'Lag: Silhuettpistol Åpen')['classes'][0]['teams']
@@ -1151,6 +1219,175 @@ class ParsePlainNoSilhuett2024(unittest.TestCase):
                          ('Lars Erik Fjelldal', 532, 8),
                          'FJELLDAL, Lars Erik flips like the megalink '
                          'surname rule')
+
+
+class ParsePlainNoSilhuett2023Finale(unittest.TestCase):
+    """The silhuett-NM 2023 print (Ørland): finale sections whose rows
+    are given-first with a fused '(so)' marker ('3(so)'), and Åpen
+    medals that share nobody with the qualification top-3. Medals come
+    from the Finaleskyting/Finaleserie tables (owner ruling), stamped
+    on the matching qualification rows; non-medaling qual top-3 rows
+    get ``medal: False``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-silhuett-2023.pdf'))
+
+    def test_apen_finale_medals_override_qualification_pos(self):
+        # Åpen finale: 1 Runar Magnussen Gull, 2 Ole-Harald Aas Sølv,
+        # 3 Pål Hembre Bronse — qual pos 4/2/1; qual pos 3 (Kjell
+        # Jomar Heltne, no finale medal) gets medal: False. Nobody in
+        # the finale top-3 was a qualification top-3 shooter except
+        # Ole-Harald Aas (qual pos 2) and Pål Hembre (qual pos 1).
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')
+        by_pos = {r['pos']: r for r in apen['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Bronse',
+                         'Pål Hembre qual pos 1 won Bronse in finale')
+        self.assertEqual(by_pos[1]['name'], 'Pål Hembre')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Ole-Harald Aas')
+        self.assertEqual(by_pos[3]['medal'], False,
+                         'Heltne qual pos 3 did not medal in finale')
+        self.assertEqual(by_pos[4]['medal'], 'Gull')
+        self.assertEqual(by_pos[4]['name'], 'Runar Magnussen')
+
+    def test_junior_finale_medals_override_qualification_pos(self):
+        # Junior finale: 1 Kristoffer Helgøy Henriksen Gull, 2 Tim-Leo
+        # Hembre Sølv, 3 Even Lien Akre Bronse — qual pos 1/4/2; qual
+        # pos 3 (Sondre Risan Haltvik) gets medal: False
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')
+        by_pos = {r['pos']: r for r in junior['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+        self.assertEqual(by_pos[1]['name'], 'Kristoffer Helgøy Henriksen')
+        self.assertEqual(by_pos[2]['medal'], 'Bronse')
+        self.assertEqual(by_pos[2]['name'], 'Even Lien Akre')
+        self.assertEqual(by_pos[3]['medal'], False,
+                         'Haltvik qual pos 3 did not medal in finale')
+        self.assertEqual(by_pos[4]['medal'], 'Sølv')
+        self.assertEqual(by_pos[4]['name'], 'Tim-Leo Hembre')
+
+    def test_v55_in_table_medals_untouched_by_finale_stamp(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'V55',
+                       'Ingunn Marie Engelsen')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_finale_sections_do_not_leak_into_the_tables(self):
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        # finale sums (24/19/15…) never appear as class rows
+        self.assertNotIn(24, [r['sum'] for r in apen])
+        self.assertNotIn(19, [r['sum'] for r in apen])
+
+    def test_mestere_index_nm_sections_from_finale(self):
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        self.assertEqual([(s['ovelse'], s['klasse'])
+                          for s in sections['nm']],
+                         [('Silhuettpistol', 'Åpen'),
+                          ('Silhuettpistol', 'Junior'),
+                          ('Silhuettpistol', 'V55'),
+                          ('Silhuettpistol', 'V65'),
+                          ('Silhuettpistol', 'V73')])
+        apen = sections['nm'][0]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in apen['podium']),
+            [('Bronse', 'Pål Hembre'),
+             ('Gull', 'Runar Magnussen'),
+             ('Sølv', 'Ole-Harald Aas')])
+        self.assertEqual(len(apen['podium']), 3,
+                         'no duplicate Bronse from pos-1 Hembre')
+        junior = sections['nm'][1]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in junior['podium']),
+            [('Bronse', 'Even Lien Akre'),
+             ('Gull', 'Kristoffer Helgøy Henriksen'),
+             ('Sølv', 'Tim-Leo Hembre')])
+        self.assertEqual(len(junior['podium']), 3)
+
+
+class ParsePlainNoSilhuett2025Finale(unittest.TestCase):
+    """The silhuett-NM 2025 print: finale sections whose rows are
+    surname-first (flipped per the megalink rule), with pos-split
+    orphan lines ('2', '(so)') that must not match the medal-row
+    grammar. Medals come from the Finaleskyting/Finaleserie tables
+    (owner ruling)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = parse_plain_no(
+            fixture_text('plain-no-silhuett-2025.pdf'))
+
+    def test_apen_finale_medals_override_qualification_pos(self):
+        # Åpen finale (surname-first): 1 AAS Ole-Harald Gull, 2 HEMBRE
+        # Mattis Czternasty Sølv, 3 MAGNUSSEN Runar Bronse — qual pos
+        # 1/2/4; qual pos 3 (Pål Hembre, no finale medal) gets
+        # medal: False
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')
+        by_pos = {r['pos']: r for r in apen['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], 'Gull')
+        self.assertEqual(by_pos[1]['name'], 'Ole-Harald Aas')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Mattis Czternasty Hembre')
+        self.assertEqual(by_pos[3]['medal'], False,
+                         'Pål Hembre qual pos 3 did not medal in finale')
+        self.assertEqual(by_pos[4]['medal'], 'Bronse')
+        self.assertEqual(by_pos[4]['name'], 'Runar Magnussen')
+
+    def test_junior_finale_medals_override_qualification_pos(self):
+        # Junior finale (surname-first): 1 AKRE Even Lien Gull, 2
+        # TORGERSEN Ane Bjørkås Sølv, 3 HENRIKSEN Kristoffer Helgøy
+        # Bronse — qual pos 3/2/6; qual pos 1 (Sondre Risan Haltvik)
+        # gets medal: False
+        junior = find_class(self.detail, 'Silhuettpistol', 'Junior')
+        by_pos = {r['pos']: r for r in junior['rows'] if r.get('pos')}
+        self.assertEqual(by_pos[1]['medal'], False,
+                         'Haltvik qual pos 1 did not medal in finale')
+        self.assertEqual(by_pos[2]['medal'], 'Sølv')
+        self.assertEqual(by_pos[2]['name'], 'Ane Bjørkås Torgersen')
+        self.assertEqual(by_pos[3]['medal'], 'Gull')
+        self.assertEqual(by_pos[3]['name'], 'Even Lien Akre')
+        self.assertEqual(by_pos[6]['medal'], 'Bronse')
+        self.assertEqual(by_pos[6]['name'], 'Kristoffer Helgøy Henriksen')
+
+    def test_v55_in_table_medals_untouched_by_finale_stamp(self):
+        row = find_row(self.detail, 'Silhuettpistol', 'V55',
+                       'Jan Arild Myrhaug')
+        self.assertEqual(row['pos'], 1)
+        self.assertEqual(row['medal'], 'Gull')
+
+    def test_finale_sections_do_not_leak_into_the_tables(self):
+        apen = find_class(self.detail, 'Silhuettpistol', 'Åpen')['rows']
+        # finale sums (23/17/14…) never appear as class rows
+        self.assertNotIn(23, [r['sum'] for r in apen])
+        self.assertNotIn(17, [r['sum'] for r in apen])
+
+    def test_mestere_index_nm_sections_from_finale(self):
+        sections, _ = _classify(self.detail, {
+            'competitionTypeName': 'Norgesmesterskap', 'results': []})
+        self.assertEqual([(s['ovelse'], s['klasse'])
+                          for s in sections['nm']],
+                         [('Silhuettpistol', 'Åpen'),
+                          ('Silhuettpistol', 'Junior'),
+                          ('Silhuettpistol', 'V55'),
+                          ('Silhuettpistol', 'V65'),
+                          ('Silhuettpistol', 'V73')])
+        apen = sections['nm'][0]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in apen['podium']),
+            [('Bronse', 'Runar Magnussen'),
+             ('Gull', 'Ole-Harald Aas'),
+             ('Sølv', 'Mattis Czternasty Hembre')])
+        self.assertEqual(len(apen['podium']), 3,
+                         'no duplicate Gull from pos-1 Aas')
+        junior = sections['nm'][1]
+        self.assertEqual(
+            sorted((p['medal'], p['name']) for p in junior['podium']),
+            [('Bronse', 'Kristoffer Helgøy Henriksen'),
+             ('Gull', 'Even Lien Akre'),
+             ('Sølv', 'Ane Bjørkås Torgersen')])
+        self.assertEqual(len(junior['podium']), 3,
+                         'no duplicate Gull from pos-1 Haltvik')
 
 
 class ParsePlainNoStatusRows(unittest.TestCase):

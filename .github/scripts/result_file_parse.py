@@ -118,6 +118,15 @@ def parse_result(pdf):
 _PLAINNO_KLASSE = re.compile(r'^Klasse\s+(.+)$')
 _PLAINNO_LAG = re.compile(r'^Lagskyting\s+[Kk]lasse\s+(.+)$')
 _PLAINNO_FINALE = re.compile(r'^Final')
+# 'Finaleskyting klasse Åpen' / 'Finaleserie klasse Junior Sum' /
+# 'Finaleskyting klasse Åpen ______________' — the class is the first
+# token after 'klasse'; trailing 'Sum' (a column-name remnant) and
+# underscores are decoration.
+_PLAINNO_FINALE_KLASSE = re.compile(r'^Final\w*\s+klasse\s+(\S+)')
+# the standalone '(so)' marker trailing a finale row's sum (2024);
+# 2023 fuses it into a series digit ('3(so)') — handled by not
+# matching as a pure digit during the name/club split.
+_PLAINNO_FINALE_SO = re.compile(r'^\(so\)$')
 _PLAINNO_ROW = re.compile(
     r'^(?P<pos>\d+)\s+(?P<region>.+?)\s+'
     r'(?P<cells>(?:\d+\s+\d+x,\s+)+)(?P<sum>\d+)\s+(?P<ix>\d+)x$'
@@ -157,17 +166,41 @@ def parse_plain_no(text):
     current = None
     lag = None
     skipping = False
+    # NM silhuett finale state: 'Finaleskyting klasse Åpen' /
+    # 'Finaleserie klasse Junior Sum' sections print the official NM
+    # medals (owner ruling) — their rows are sum-only re-lists that
+    # never enter the row lists, but the printed Gull/Sølv/Bronse are
+    # stamped on the matching qualification rows after the loop (the
+    # Task 7 leon pattern). 'finale_class' is set by the finale header;
+    # 'finale_medals' collects (class, name, club, medal) per row.
+    finale_class = None
+    finale_medals = []
     for line in text.split('\n'):
         line = line.strip()
         if not line:
             continue
-        if _PLAINNO_FINALE.match(line):
+        finale_header = _PLAINNO_FINALE_KLASSE.match(line)
+        if finale_header:
             skipping = True
             current = lag = None
+            finale_class = finale_header.group(1)
+            continue
+        if _PLAINNO_FINALE.match(line):
+            # a 'Finalerunde' or other finale line without a klasse —
+            # skip without setting a finale class context
+            skipping = True
+            current = lag = None
+            finale_class = None
             continue
         if skipping and not _PLAINNO_KLASSE.match(line):
+            if finale_class is not None:
+                medal = _parse_plainno_finale_medal_row(line)
+                if medal is not None:
+                    finale_medals.append(
+                        (finale_class, medal[0], medal[1], medal[2]))
             continue
         skipping = False
+        finale_class = None
         klasse = _PLAINNO_KLASSE.match(line)
         if klasse:
             current = {'klasse': _plainno_klasse_name(klasse.group(1)),
@@ -196,6 +229,7 @@ def parse_plain_no(text):
             row = _plainno_status_line(line)
         if row is not None:
             current['rows'].append(row)
+    _stamp_plainno_finale_medals([ovelse] + lag_ovelser, finale_medals)
     detail['ovelser'] = (
         [ovelse] if ovelse['classes'] else []) + lag_ovelser
     return detail
@@ -478,6 +512,109 @@ def _plainno_status_line(line):
         row['club'] = club
     row['status'] = status
     return row
+
+
+def _parse_plainno_finale_medal_row(line):
+    """Parse one silhuett-NM finale medal row → (name, club, medal).
+
+    The finale sections ('Finaleskyting klasse Åpen' /
+    'Finaleserie klasse Junior Sum') print the official NM medals
+    (owner ruling): '<pos> <name> <club> <series…> <sum> [<so>] <medal>'.
+    Names are given-first in 2023/2024, surname-first in 2025 (flipped
+    per the megalink rule). The '(so)' marker prints standalone in
+    2024 ('20 (so) Gull'), fused into a series digit in 2023
+    ('3(so)'), and on its own line in 2025 (extraction splits the pos
+    and the marker off — those orphan lines don't reach the medal
+    tail, so they parse as non-rows). Returns None for non-medaling
+    rows (4th place onward) and non-row lines.
+    """
+    tokens = line.split()
+    if len(tokens) < 4 or not tokens[0].isdigit():
+        return None
+    if tokens[-1] not in _MEDALS:
+        return None
+    medal = tokens[-1]
+    body = tokens[1:-1]
+    # strip a standalone '(so)' marker (2024) sitting before the medal
+    if body and _PLAINNO_FINALE_SO.match(body[-1]):
+        body = body[:-1]
+    if not body:
+        return None
+    # the name/club region is everything before the first pure-digit
+    # series cell; a fused '3(so)' digit stays in the series region
+    # (it carries a digit but is not a clean int — handled below)
+    start = None
+    for i, t in enumerate(body):
+        if t.isdigit():
+            start = i
+            break
+    if start is None or start < 1:
+        return None
+    name, club = _split_name_club(body[:start])
+    if not name:
+        return None
+    return _flip_surname_first(name), club, medal
+
+
+def _stamp_plainno_finale_medals(ovelser, finale_medals):
+    """Stamp silhuett-NM finale medals on matching qualification rows.
+
+    The finale's printed Gull/Sølv/Bronse are the official NM medals —
+    they override the qualification pos ranking. Each medal is matched
+    to a qualification row by normalized name + club (with a prefix
+    fallback for name variants), the Task 7 leon pattern. Non-medalist
+    top-3 rows (qualification pos 1/2/3 without a finale medal) get
+    ``medal: False`` to suppress pos-based medal derivation in
+    ``_person_podium`` — otherwise a pos-2 row would derive Sølv and
+    duplicate the finale's actual Sølv.
+    """
+    for medal_class, m_name, m_club, medal in finale_medals:
+        for o in ovelser:
+            for c in o.get('classes', []):
+                if c.get('klasse') != medal_class:
+                    continue
+                row = _match_plainno_medal_row(m_name, m_club,
+                                               c.get('rows', []))
+                if row is not None:
+                    row['medal'] = medal
+    # suppress pos-based medals for non-finale-medalist top-3 rows of
+    # any class that received at least one finale medal
+    stamped_classes = {m[0] for m in finale_medals}
+    for o in ovelser:
+        for c in o.get('classes', []):
+            if c.get('klasse') not in stamped_classes:
+                continue
+            rows = c.get('rows', [])
+            if not any(r.get('medal') in _MEDALS for r in rows):
+                continue
+            for r in rows:
+                if (r.get('pos') in (1, 2, 3)
+                        and r.get('medal') not in _MEDALS):
+                    r['medal'] = False
+
+
+def _match_plainno_medal_row(medal_name, medal_club, rows):
+    """Find the qualification row matching a finale medalist.
+
+    Exact normalized name+club first, then a prefix fallback (the
+    finale may print a name variant). Club matching is
+    case-insensitive with trailing dots stripped ('Bærum Pk' ==
+    'Bærum PK'). Mirrors the Task 7 leon matcher.
+    """
+    norm_m_name = medal_name.lower()
+    norm_m_club = (medal_club or '').lower().rstrip('.')
+    for r in rows:
+        if (r.get('name', '').lower() == norm_m_name
+                and r.get('club', '').lower().rstrip('.') == norm_m_club):
+            return r
+    for r in rows:
+        r_name = r.get('name', '').lower()
+        r_club = r.get('club', '').lower().rstrip('.')
+        if (r_club == norm_m_club
+                and (r_name.startswith(norm_m_name)
+                     or norm_m_name.startswith(r_name))):
+            return r
+    return None
 
 
 def _plainno_lag_medal(token):
