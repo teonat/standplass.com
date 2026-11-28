@@ -290,6 +290,11 @@ def _classify(detail, comp):
                 out['nmLag'].extend(_mix_lag_sections(
                     navn[len('Mix-lag: '):], classes, club_map))
             else:
+                # premiering families name their finale øvelser
+                # 'Finale <disc>' to keep them apart from the
+                # qualification — the section keeps the bare name
+                if navn.startswith('Finale '):
+                    navn = navn[len('Finale '):]
                 out['nm'].extend(_sections_from_classes(
                     navn, classes, person_podium))
             continue

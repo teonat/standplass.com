@@ -597,6 +597,37 @@ class RegionsAndClubs(MestereIndexBase):
         self.assertEqual(podium[1]['club'], 'PDF-klubb')
 
 
+class FinaleOvelseNaming(MestereIndexBase):
+    """Premiering families name their finale øvelser 'Finale <disc>'
+    to keep them apart from the qualification øvelse; the index
+    section keeps the bare discipline name."""
+
+    def test_finale_prefix_stripped_from_nm_section_name(self):
+        d = detail('nm1', [
+            {'navn': 'Finale Finpistol', 'classes': [
+                {'klasse': 'K', 'rows': [
+                    row('Kari Nordmann', pos=1, club='K1', sum_=24),
+                ]},
+            ]},
+            {'navn': 'Finpistol', 'classes': [
+                {'klasse': 'K', 'rows': [
+                    dict(row('Kari Nordmann', pos=1, club='K1',
+                             sum_=549), medal=False),
+                ]},
+                {'klasse': 'M', 'rows': [
+                    row('Ola Nordmann', pos=1, club='K2', sum_=581),
+                ]},
+            ]},
+        ])
+        index = self.build('felt', 2025,
+                           [comp('nm1',
+                                 competitionTypeName='Norgesmesterskap')],
+                           {'nm1': d})
+        entry = index['comps'][0]
+        self.assertEqual([(s['ovelse'], s['klasse']) for s in entry['nm']],
+                         [('Finpistol', 'K'), ('Finpistol', 'M')])
+
+
 class Exclusions(MestereIndexBase):
     def test_comp_without_championships_excluded(self):
         d = detail('p1', [

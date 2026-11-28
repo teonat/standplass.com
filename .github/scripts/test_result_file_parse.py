@@ -3457,10 +3457,10 @@ class ParseMegalinkPremieringSilhuett(unittest.TestCase):
     def test_generator_and_ovelser(self):
         self.assertEqual(self.detail['generator'], 'megalink-premiering')
         self.assertEqual([o['navn'] for o in self.detail['ovelser']],
-                         ['Silhuett', 'Rapid Fire Pistol'])
+                         ['Finale Silhuett', 'Rapid Fire Pistol'])
 
     def test_finale_aapen_rows(self):
-        rows = find_class(self.detail, 'Silhuett', 'Å')['rows']
+        rows = find_class(self.detail, 'Finale Silhuett', 'Å')['rows']
         self.assertEqual(len(rows), 6)
         self.assertEqual(rows[0],
                          {'pos': 1, 'name': 'Lasse Hovd', 'club': 'Bærum Pk',
@@ -3469,12 +3469,12 @@ class ParseMegalinkPremieringSilhuett(unittest.TestCase):
                           'sum': 20})
 
     def test_finale_jr_rows_and_wrapped_name(self):
-        rows = find_class(self.detail, 'Silhuett', 'Jr')['rows']
+        rows = find_class(self.detail, 'Finale Silhuett', 'Jr')['rows']
         self.assertEqual(rows[0]['name'], 'Even Lien Akre')
         self.assertEqual(rows[0]['club'], 'Hafrsfjord Pk')
         self.assertEqual(rows[0]['sum'], 12)
         # 'Ane Bjørkås' / '2 Sola Pk Jr 0 1 5 1 1 0 1 0 9' / 'Torgersen'
-        torgersen = find_row(self.detail, 'Silhuett', 'Jr',
+        torgersen = find_row(self.detail, 'Finale Silhuett', 'Jr',
                              'Ane Bjørkås Torgersen')
         self.assertEqual(torgersen['pos'], 2)
         self.assertEqual(torgersen['club'], 'Sola Pk')
@@ -3537,9 +3537,9 @@ class ParseMegalinkPremieringSilhuett(unittest.TestCase):
 class ParseMegalinkPremieringFinpistol2021(unittest.TestCase):
     """megalink-premiering family, Finpistol NM 2021 (the former
     quarantine specimen): the Kvinner finale ('Klasse K Finaleserie')
-    becomes a 'Finpistol' øvelse, the 25m Finpistol qualification
-    follows, the finale's class is podium-suppressed in the
-    qualification, and the M class keeps its pos podium.
+    becomes a 'Finale Finpistol' øvelse, the 25m Finpistol
+    qualification follows, the finale's class is podium-suppressed in
+    the qualification, and the M class keeps its pos podium.
     """
 
     @classmethod
@@ -3548,7 +3548,7 @@ class ParseMegalinkPremieringFinpistol2021(unittest.TestCase):
 
     def test_ovelser(self):
         self.assertEqual([o['navn'] for o in self.detail['ovelser']],
-                         ['Finpistol', 'Finpistol'])
+                         ['Finale Finpistol', 'Finpistol'])
         finale, kval = self.detail['ovelser']
         self.assertEqual([c['klasse'] for c in finale['classes']], ['K'])
         self.assertEqual(
@@ -3556,7 +3556,7 @@ class ParseMegalinkPremieringFinpistol2021(unittest.TestCase):
             ['K', 'M', 'Jk', 'Jm', 'U', 'P3', 'V55', 'V65', 'V73'])
 
     def test_finale_rows(self):
-        rows = find_class(self.detail, 'Finpistol', 'K')['rows']
+        rows = find_class(self.detail, 'Finale Finpistol', 'K')['rows']
         self.assertEqual(len(rows), 8)
         self.assertEqual(rows[0],
                          {'pos': 1, 'name': 'Mona Gjelstad',
@@ -3607,13 +3607,13 @@ class ParseMegalinkPremieringNm2022(unittest.TestCase):
 
     def test_ovelser(self):
         finale, kval = self.detail['ovelser']
-        self.assertEqual(finale['navn'], 'Finpistol')
+        self.assertEqual(finale['navn'], 'Finale Finpistol')
         self.assertEqual([c['klasse'] for c in finale['classes']], ['K', 'JK'])
         self.assertEqual(kval['navn'], 'Finpistol')
         self.assertEqual([c['klasse'] for c in kval['classes']], ['M'])
 
     def test_sluttstilling_medals(self):
-        rows = find_class(self.detail, 'Finpistol', 'K')['rows']
+        rows = find_class(self.detail, 'Finale Finpistol', 'K')['rows']
         self.assertEqual(len(rows), 8)
         self.assertEqual(rows[0],
                          {'pos': 1, 'name': 'Mariell Olsen Vestnes',
@@ -3623,7 +3623,7 @@ class ParseMegalinkPremieringNm2022(unittest.TestCase):
         self.assertNotIn('medal', rows[4])
 
     def test_jk_finale_rows(self):
-        rows = find_class(self.detail, 'Finpistol', 'JK')['rows']
+        rows = find_class(self.detail, 'Finale Finpistol', 'JK')['rows']
         self.assertEqual(len(rows), 4)
         self.assertEqual(rows[0],
                          {'pos': 1, 'name': 'Tiril Fredrikke Schüller',

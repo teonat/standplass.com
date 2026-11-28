@@ -2937,6 +2937,12 @@ def parse_megalink_champ(text):
                 if row.get('pos') in (1, 2, 3):
                     row['medal'] = False
 
+    # finale øvelser carry their kind in the navn — otherwise a finale
+    # and its qualification øvelse share one name and the two tables
+    # are indistinguishable
+    for (_navn, kind), entry in by_key.items():
+        if kind == 'finale':
+            entry['navn'] = f'Finale {entry["navn"]}'
     detail['ovelser'] = ovelser
     if not ovelser:
         raise UnsupportedFormatError(
