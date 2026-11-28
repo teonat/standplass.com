@@ -23,8 +23,12 @@ def _pct(num, den):
 def parse_c8(data):
     """c8 json-summary -> Coverage (keys already repo-root-relative)."""
     def file_cov(entry):
-        return {'lines': entry.get('lines', {}).get('pct', 0.0),
-                'branches': entry.get('branches', {}).get('pct', 0.0)}
+        def pct(metric):
+            # c8 emits the string "Unknown" when a metric's
+            # denominator is 0 — coerce to 0.0, never crash _fmt
+            value = entry.get(metric, {}).get('pct', 0.0)
+            return value if isinstance(value, (int, float)) else 0.0
+        return {'lines': pct('lines'), 'branches': pct('branches')}
     return {
         'total': file_cov(data.get('total', {})),
         'files': {path: file_cov(entry)
@@ -61,36 +65,53 @@ def _delta(head_pct, base_pct):
 
 
 def render_section(label, head, base, changed, note=''):
-    """The markdown table for one job's Summary section."""
-    out = [f'{label} coverage\n']
+    """The markdown table for one job's Summary section.
+
+    GFM (what $GITHUB_STEP_SUMMARY renders) mangles space-aligned
+    text — indent becomes a code block, single newlines collapse —
+    so this emits real pipe tables.
+    """
+    out = [f'{label} coverage', '']
     if base is None:
-        out.append(f'{"":16}{"this PR"}')
-        out.append(f'{"lines":16}{_fmt(head["total"]["lines"])}')
-        out.append(f'{"branches":16}{_fmt(head["total"]["branches"])}')
-        out.append('\n(delta starts on the next PR — no base coverage '
+        out.append('| | this PR |')
+        out.append('|---|---|')
+        for key in ('lines', 'branches'):
+            pct = _fmt(head['total'][key])
+            out.append(f'| {key} | {pct} |')
+        out.append('')
+        out.append('(delta starts on the next PR — no base coverage '
                    'available for this run)')
     else:
-        out.append(f'{"":16}{"main":>10}{"this PR":>12}{"Δ":>8}')
+        out.append('| | main | this PR | Δ |')
+        out.append('|---|---|---|---|')
         for key in ('lines', 'branches'):
-            out.append(f'{key:16}{_fmt(base["total"][key]):>10}'
-                       f'{_fmt(head["total"][key]):>12}'
-                       f'{_delta(head["total"][key], base["total"][key]):>8}')
+            b = _fmt(base['total'][key])
+            h = _fmt(head['total'][key])
+            d = _delta(head['total'][key], base['total'][key])
+            out.append(f'| {key} | {b} | {h} | {d} |')
+        out.append('')
         rows = []
         for path in changed:
             if path not in head['files']:
                 continue
             if path not in base['files']:
-                rows.append(f'{path:32}new (no base coverage)')
+                h = _fmt(head['files'][path]['lines'])
+                rows.append(f'| {path} | new | {h} | — |')
                 continue
-            b = base['files'][path]['lines']
-            h = head['files'][path]['lines']
-            rows.append(f'{path:32}{_fmt(b):>8} → {_fmt(h):>8}  '
-                        f'{_delta(h, b):>8}')
+            b = _fmt(base['files'][path]['lines'])
+            h = _fmt(head['files'][path]['lines'])
+            d = _delta(head['files'][path]['lines'],
+                       base['files'][path]['lines'])
+            rows.append(f'| {path} | {b} | {h} | {d} |')
         if rows:
-            out.append('\nChanged files (this PR):')
+            out.append('Changed files (line coverage):')
+            out.append('')
+            out.append('| file | main | this PR | Δ |')
+            out.append('|---|---|---|---|')
             out.extend(rows)
     if note:
-        out.append(f'\n_{note}_')
+        out.append('')
+        out.append(f'_{note}_')
     return '\n'.join(out) + '\n'
 
 

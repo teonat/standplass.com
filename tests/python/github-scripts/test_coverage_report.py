@@ -49,6 +49,23 @@ class ParseC8(unittest.TestCase):
                          {'lines': 0.0, 'branches': 0.0})
 
 
+class ParseC8UnknownPct(unittest.TestCase):
+    def test_unknown_pct_strings_coerce_to_zero(self):
+        # c8 emits the string "Unknown" for any metric whose
+        # denominator is 0 (e.g. a statements-free module)
+        data = {
+            'total': {'lines': {'pct': 50.0},
+                      'branches': {'pct': 'Unknown'}},
+            'files': {'public/js/empty.js':
+                      {'lines': {'pct': 'Unknown'},
+                       'branches': {'pct': 'Unknown'}}},
+        }
+        cov = parse_c8(data)
+        self.assertEqual(cov['total'], {'lines': 50.0, 'branches': 0.0})
+        self.assertEqual(cov['files']['public/js/empty.js'],
+                         {'lines': 0.0, 'branches': 0.0})
+
+
 class ParseCovpy(unittest.TestCase):
     def test_absolute_paths_stripped_and_pcts_computed(self):
         cov = parse_covpy(COVPY_DATA, root='/repo')
@@ -84,14 +101,19 @@ class RenderSection(unittest.TestCase):
                              ['public/js/embed.js', 'public/js/new.js'])
         for token in ('main', 'this PR', 'Δ', '61.3', '62.1', '+0.8',
                       'public/js/embed.js', '72.1', '78.4', '+6.3',
-                      'public/js/new.js', 'new'):
+                      'public/js/new.js', 'new', '81.2'):
             self.assertIn(token, out)
         self.assertNotIn('gone.js', out)
+        # the section must render as a real GFM table on the Summary
+        # page, not space-aligned text (which GFM mangles)
+        self.assertIn('| | main | this PR | Δ |', out)
+        self.assertIn('|---|---|---|---|', out)
 
     def test_base_none_renders_totals_and_note(self):
         head = {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
         out = render_section('JS', head, None, [])
         self.assertIn('62.1', out)
+        self.assertIn('| | this PR |', out)
         self.assertIn('delta starts on the next PR', out)
         self.assertNotIn('main', out)
 
