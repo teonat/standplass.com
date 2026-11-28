@@ -4,6 +4,13 @@ Synthetic detail files + year JSONs in a temp root — no PDFs, no
 fetch. The integration behavior (run-level) lives in
 test_parse_result_files.py's MestereIndex class.
 """
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
 import json
 import os
 import tempfile

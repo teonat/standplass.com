@@ -4,6 +4,13 @@
     python3 .github/scripts/test_parse_result_files.py
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
+
 import json
 import os
 import tempfile

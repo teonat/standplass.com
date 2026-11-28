@@ -6,6 +6,14 @@ competitionlist API, patch comps in place and report how many were
 patched. Idempotent: comps already carrying a non-null value are
 left alone so re-runs rewrite nothing.
 """
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
+
 import copy
 import unittest
 

@@ -6,6 +6,13 @@ from skyting.no's org page. These tests pin the two together: every
 krets short name must resolve to exactly one distrikt, and the messy
 real-world krets name forms must normalize.
 """
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
 import unittest
 
 from org_regions import (

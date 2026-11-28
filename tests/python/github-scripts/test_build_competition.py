@@ -4,6 +4,13 @@ The builders are pure functions of (comp, all_results, mappings) —
 these tests pin the regionOrganizationId passthrough that the
 mestere index layer depends on for region resolution.
 """
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
 import unittest
 
 import scrape_bane

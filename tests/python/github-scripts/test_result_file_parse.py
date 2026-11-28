@@ -4,6 +4,13 @@
     python3 .github/scripts/test_result_file_parse.py
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
+
 import json
 import os
 import unittest
@@ -2268,7 +2275,7 @@ class ParseDatotid(unittest.TestCase):
     def test_every_parsed_pair_is_exact_api_or_known_variant(self):
         from result_file_matching import normalize
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2024.json')))
         comp = next(c for c in year['competitions']
                     if c['title'] == 'Romjulskrus hurtigpistol')
@@ -3187,7 +3194,7 @@ class ParseBlinken(unittest.TestCase):
         name variants."""
         from result_file_matching import attach_person_ids, match_stats
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'felt', '2022.json')))
         comp = next(c for c in year['competitions']
                     if c['id'].startswith('2f879487'))
@@ -3295,7 +3302,7 @@ class ParseLeon(unittest.TestCase):
         truncates inside compound words, which no exact rule reads."""
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if '7e11a2b0' in (c.get('resultFileUrl') or ''))
@@ -3346,7 +3353,7 @@ class ParseLeonVm(unittest.TestCase):
     def test_sums_equal_api_scores(self):
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if '7c7b5693' in (c.get('resultFileUrl') or ''))
@@ -3426,7 +3433,7 @@ class ParseT96(unittest.TestCase):
         names stay unmatched by design."""
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if '8e9190b9' in (c.get('resultFileUrl') or ''))
@@ -3524,7 +3531,7 @@ class ParseBlinkenClassColumn(unittest.TestCase):
         'Ove Ingar Humlestøl') and PDF-only people."""
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'felt', '2022.json')))
         comp = next(c for c in year['competitions']
                     if '82600911' in (c.get('resultFileUrl') or ''))
@@ -3579,7 +3586,7 @@ class ParseBlinkenNopClub(unittest.TestCase):
     def test_matched_person_ids(self):
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'felt', '2022.json')))
         comp = next(c for c in year['competitions']
                     if '6abc23a5' in (c.get('resultFileUrl') or ''))
@@ -3651,7 +3658,7 @@ class LeonClubAbbreviations(unittest.TestCase):
     def test_matched_person_ids(self):
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if '9f95a954' in (c.get('resultFileUrl') or ''))
@@ -4013,7 +4020,7 @@ class ParseMegalink(unittest.TestCase):
         'Torgeir Blaker Ringstad')."""
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if 'ace609df' in (c.get('resultFileUrl') or ''))
@@ -4157,7 +4164,7 @@ class ParseMegalinkPremieringSilhuett(unittest.TestCase):
     def test_person_ids_attach(self):
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2021.json')))
         comp = next(c for c in year['competitions']
                     if c['id'].startswith('7015d505'))
@@ -4294,7 +4301,7 @@ class ParseMegalinkPremieringNm2022(unittest.TestCase):
     def test_person_ids_attach_after_surname_flip(self):
         from result_file_matching import attach_person_ids
         year = json.load(open(os.path.join(
-            os.path.dirname(__file__), '..', '..', 'public', 'data',
+            os.path.dirname(__file__), '..', '..', '..', 'public', 'data',
             'bane', '2022.json')))
         comp = next(c for c in year['competitions']
                     if c['id'].startswith('3286d147'))

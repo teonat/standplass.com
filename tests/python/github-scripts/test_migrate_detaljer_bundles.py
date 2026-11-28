@@ -4,6 +4,13 @@
     python3 .github/scripts/test_migrate_detaljer_bundles.py
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
+
 import io
 import json
 import os

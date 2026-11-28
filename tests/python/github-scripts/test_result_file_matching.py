@@ -4,6 +4,13 @@
     python3 .github/scripts/test_result_file_matching.py
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__),
+                                '..', '..', '..',
+                                '.github', 'scripts'))
+
 import unittest
 
 from result_file_matching import attach_person_ids, match_stats, normalize
