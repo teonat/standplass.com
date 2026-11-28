@@ -27,7 +27,7 @@
 // Colors: each band/medal carries BOTH palettes — `color` (chart, for
 // dots via person-modal's dotColor) and `text` (the --chart-*-text
 // variants, tuned to pass WCAG text contrast on cards; see
-// test/chart-text-contrast.test.js).
+// tests/js/chart-text-contrast.test.js).
 //
 // File pattern: mode-resolve.js — a tiny pure global-IIFE with a
 // Node require guard, no dependencies, loaded before its consumers.

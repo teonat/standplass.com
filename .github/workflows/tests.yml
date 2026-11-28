@@ -1,0 +1,244 @@
+# .github/workflows/tests.yml
+name: Tests
+
+# Visibility-only by owner ruling (2026-11-28): no branch protection,
+# no required checks — the daily scraper workflows push directly to
+# main and must stay unaffected by this workflow.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 12 * * *'  # daily badge refresh + test heartbeat
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-js:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      cov: ${{ steps.coverage.outputs.cov }}
+      delta: ${{ steps.coverage.outputs.delta }}
+    steps:
+      # fetch-depth: 0 — the base-side step needs git merge-base, which
+      # requires history (checkout's default depth-1 clone breaks it).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+      - name: Install c8 (CI-ephemeral, never a repo dependency)
+        run: npm install --no-save c8@10
+      - name: Head coverage
+        run: |
+          npx c8 --all --include 'public/js/**/*.js' \
+            --reporter=text --reporter=json-summary \
+            node --test tests/js/*.test.js
+          cp coverage/coverage-summary.json "$RUNNER_TEMP/head-js.json"
+      - name: Base coverage (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          # env indirection: never interpolate the ref into bash quotes
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          MB=$(git merge-base "origin/$BASE_REF" HEAD)
+          git diff --name-only "$MB" HEAD > "$RUNNER_TEMP/changed.txt"
+          if git cat-file -e "$MB:tests/js" 2>/dev/null; then
+            PREV=$(git rev-parse HEAD)
+            git checkout --detach "$MB"
+            # best-effort: a red merge-base must not fail this job or
+            # suppress the head-side report — c8 flushes its report even
+            # when the wrapped tests fail (verified), so only the delta
+            # degrades, never the PR's own signal
+            npx c8 --all --include 'public/js/**/*.js' \
+              --reporter=json-summary \
+              node --test tests/js/*.test.js || true
+            cp coverage/coverage-summary.json "$RUNNER_TEMP/base-js.json"
+            git checkout "$PREV"
+          fi
+      - name: Report
+        run: |
+          if [ -f "$RUNNER_TEMP/base-js.json" ]; then
+            python3 .github/scripts/coverage_report.py c8 \
+              "$RUNNER_TEMP/head-js.json" "$RUNNER_TEMP/base-js.json" \
+              --changed "$RUNNER_TEMP/changed.txt"
+          else
+            python3 .github/scripts/coverage_report.py c8 \
+              "$RUNNER_TEMP/head-js.json"
+          fi
+      - name: Upload coverage for badges
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-js
+          path: ${{ runner.temp }}/head-js.json
+      - name: Export coverage for the coverage check
+        id: coverage
+        run: |
+          L=$(jq '(.total.lines.pct*10|round)/10' "$RUNNER_TEMP/head-js.json")
+          echo "cov=$L%" >> "$GITHUB_OUTPUT"
+          if [ -f "$RUNNER_TEMP/base-js.json" ]; then
+            D=$(jq -s '((.[0].total.lines.pct - .[1].total.lines.pct)*10|round)/10' \
+              "$RUNNER_TEMP/head-js.json" "$RUNNER_TEMP/base-js.json")
+            echo "delta= ($(printf '%+.1f' "$D"))" >> "$GITHUB_OUTPUT"
+          fi
+
+  test-python:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      cov: ${{ steps.coverage.outputs.cov }}
+      delta: ${{ steps.coverage.outputs.delta }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: '.github/scripts/requirements.txt'
+      - name: Install dev dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Head coverage
+        run: |
+          coverage run --branch --source=.github/scripts \
+            -m pytest tests/python/github-scripts/ -q
+          coverage json -o "$RUNNER_TEMP/head-py.json"
+      - name: Base coverage (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          MB=$(git merge-base "origin/$BASE_REF" HEAD)
+          git diff --name-only "$MB" HEAD > "$RUNNER_TEMP/changed.txt"
+          if git cat-file -e "$MB:tests/python/github-scripts" 2>/dev/null; then
+            PREV=$(git rev-parse HEAD)
+            git checkout --detach "$MB"
+            # best-effort, same rationale as the js job: a red
+            # merge-base degrades the delta, not the PR's own report
+            coverage run --branch --source=.github/scripts \
+              -m pytest tests/python/github-scripts/ -q || true
+            coverage json -o "$RUNNER_TEMP/base-py.json"
+            git checkout "$PREV"
+          fi
+      - name: Report
+        run: |
+          if [ -f "$RUNNER_TEMP/base-py.json" ]; then
+            python3 .github/scripts/coverage_report.py covpy \
+              "$RUNNER_TEMP/head-py.json" "$RUNNER_TEMP/base-py.json" \
+              --changed "$RUNNER_TEMP/changed.txt" \
+              --root "$GITHUB_WORKSPACE"
+          else
+            python3 .github/scripts/coverage_report.py covpy \
+              "$RUNNER_TEMP/head-py.json" --root "$GITHUB_WORKSPACE"
+          fi
+      - name: Upload coverage for badges
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-py
+          path: ${{ runner.temp }}/head-py.json
+      - name: Export coverage for the coverage check
+        id: coverage
+        run: |
+          L=$(jq '(.totals.covered_lines/.totals.num_statements*1000|round)/10' "$RUNNER_TEMP/head-py.json")
+          echo "cov=$L%" >> "$GITHUB_OUTPUT"
+          if [ -f "$RUNNER_TEMP/base-py.json" ]; then
+            D=$(jq -s '(((.[0].totals.covered_lines/.[0].totals.num_statements) - (.[1].totals.covered_lines/.[1].totals.num_statements))*1000|round)/10' \
+              "$RUNNER_TEMP/head-py.json" "$RUNNER_TEMP/base-py.json")
+            echo "delta= ($(printf '%+.1f' "$D"))" >> "$GITHUB_OUTPUT"
+          fi
+
+  coverage:
+    # The dedicated coverage check: its name carries the numbers so
+    # they show directly in the PR checks flyout. Actions locks its
+    # own check-run names (verified live), so a job whose name is
+    # built from the test jobs' outputs is the only native way.
+    needs: [test-js, test-python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    name: coverage — js ${{ needs.test-js.outputs.cov }}${{ needs.test-js.outputs.delta }} · py ${{ needs.test-python.outputs.cov }}${{ needs.test-python.outputs.delta }}
+    steps:
+      - run: echo "Coverage detail lives in this run's job Summary (JS counts every public/js module — untested reads 0% by convention)."
+
+  publish-badges:
+    # README endpoint badges (readme-badges design): publishes badge
+    # JSONs to the `badges` branch. Runs on pushes to main and the
+    # daily schedule, never on PRs. The two test jobs stay parallel
+    # and self-contained; this job only consumes their artifacts.
+    needs: [test-js, test-python]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+      - name: Wait for the Cloudflare build, then publish badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="${{ github.repository }}"
+          CR="$RUNNER_TEMP/cr.json"
+          CF='cloudflare-workers-and-pages'
+
+          # newest of the last 10 commits that has a Cloudflare check
+          # run (walk-back covers [skip ci] commits)
+          FOUND=""
+          for SHA in $(git log --format=%H -n 10); do
+            gh api "repos/$REPO/commits/$SHA/check-runs" > "$CR"
+            if jq -e ".check_runs[] | select(.app.slug == \"$CF\")" "$CR" > /dev/null; then
+              FOUND="$SHA"; break
+            fi
+          done
+
+          if [ -z "$FOUND" ]; then
+            echo "no Cloudflare check run on the last 10 commits; badge reads unknown"
+            printf '{"total_count": 0, "check_runs": []}' > "$CR"
+          else
+            # if still running, wait (static-asset builds take ~a minute)
+            for i in $(seq 1 30); do
+              STATUS=$(jq -r ".check_runs[] | select(.app.slug == \"$CF\") | .status" "$CR")
+              [ "$STATUS" = "completed" ] && break
+              echo "cloudflare build $STATUS; waiting"
+              sleep 20
+              gh api "repos/$REPO/commits/$FOUND/check-runs" > "$CR"
+            done
+          fi
+
+          DATE=$(git log -1 --format=%cs -- public/data)
+          python3 .github/scripts/badges.py write --out-dir "$RUNNER_TEMP/badges" \
+            --js coverage-js/head-js.json --py coverage-py/head-py.json \
+            --deploy "$CR" --freshness "$DATE"
+
+          # publish to the badges branch (badges.py runs BEFORE the
+          # branch dance — it must exist in the tree when invoked)
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges || true
+          if git show-ref --verify --quiet refs/remotes/origin/badges; then
+            git checkout -B badges origin/badges
+          else
+            git checkout --orphan badges
+            git rm -rf --quiet .
+          fi
+          cp "$RUNNER_TEMP/badges/"*.json .
+          git add coverage-js.json coverage-py.json deploy.json data-fresh.json
+          if git diff --staged --quiet; then
+            echo "badges unchanged"
+          else
+            git commit -m "badges: update"
+            git push origin badges
+          fi

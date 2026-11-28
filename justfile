@@ -83,6 +83,19 @@ update-kretser:
 start:
     python3 dev-server.py
 
+# Node suites -- plain node:test runner
+test-js:
+    node --test tests/js/*.test.js
+
+# Run every suite (js + python)
+test: test-js test-python
+
+# Python suites via pytest. Dev deps (pytest, coverage) live in the
+# venv -- see requirements-dev.txt -- hence .venv/bin/python here,
+# not the python3 the scrape recipes use.
+test-python:
+    .venv/bin/python -m pytest tests/python/github-scripts/
+
 # The consumer pages load embed.js and their data cross-origin from the dev
 # server, so `just start` must be running on :8800; ?origin=... points the
 # rig at another deployment instead (e.g. https://standplass.com).
