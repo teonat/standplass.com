@@ -317,21 +317,6 @@ class KmDmClassification(MestereIndexBase):
             {'medal': 'Bronse', 'team': 'TPK3', 'sum': 190},
         ])
 
-    def test_datotid_fused_navn_km_section(self):
-        d = detail('f1', [
-            {'navn': '1F Finfelt Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: KM Nordland Deltakere: 49', 'classes': [
-                {'klasse': 'M', 'rows': [
-                    row('A', pos=1), row('B', pos=2), row('C', pos=3),
-                ]},
-            ]},
-        ])
-        index = self.build('felt', 2022, [comp('f1')], {'f1': d})
-        section = index['comps'][0]['km'][0]
-        self.assertEqual(section['ovelse'], '1F Finfelt')
-        self.assertEqual(section['klasse'], 'M')
-        self.assertEqual(len(section['podium']), 3)
-
     def test_25m_scope_labels(self):
         d = detail('s1', [
             {'navn': '25m KM - Grov', 'classes': [
@@ -498,8 +483,7 @@ class RegionsAndClubs(MestereIndexBase):
 
     def test_navn_region_wins_and_warns(self):
         d = detail('r1', [
-            {'navn': '1F Finfelt Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: KM Nordland Deltakere: 49', 'classes': [
+            {'navn': '1F Finfelt (KM - Nordland)', 'classes': [
                 {'klasse': 'M', 'rows': [
                     row('A', pos=1), row('B', pos=2),
                 ]},
@@ -537,8 +521,7 @@ class RegionsAndClubs(MestereIndexBase):
 
     def test_dm_navn_region_is_distrikt(self):
         d = detail('r3', [
-            {'navn': 'Felt Fin Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: DM Midt-Norge Deltakere: 49', 'classes': [
+            {'navn': 'Felt Fin (DM - Midt-Norge)', 'classes': [
                 {'klasse': 'M', 'rows': [row('A', pos=1)]},
             ]},
         ])

@@ -11,9 +11,8 @@ Rules (spec: 2026-11-22-result-details-frontend-design.md):
    an NM section ('Lag: X' øvelser → nmLag).
 2. inrX-extracted detail['km']/['dm'] sections and lag flow as-is.
 3. Øvelse-navn patterns: 'KM|DM Mix-lag: X' → scopeLag klasse 'Mix <class>'
-   'KM: X'/'DM: X' → scope sections; datotid's fused
-   '<ovelse> Dato/tid: … Mesterskap: <KM|DM> <region> Deltakere' →
-   scope section; '(<KM|DM> - <region>)' re-listings → scope section;
+   'KM: X'/'DM: X' → scope sections; '(<KM|DM> - <region>)' re-listings →
+   scope section;
    '25m <KM|DM> - <disc>' labels → scope section named '25m <disc>'
    (a bare label takes the comp's single API øvelse name, else '25m').
    The region named inside a navn is recorded on the section
@@ -47,9 +46,6 @@ POS_TO_MEDAL = {1: 'Gull', 2: 'Sølv', 3: 'Bronse'}
 SCOPE_KEYS = ('km', 'kmLag', 'dm', 'dmLag', 'nm', 'nmLag')
 
 _PREFIX = re.compile(r'^(KM|DM)(?: Mix-lag)?:\s*(.+)$')
-_FUSED = re.compile(
-    r'^(?P<ovelse>.+?)\s+Dato/tid:'
-    r'.*?Mesterskap:\s*(?P<scope>KM|DM)\s+(?P<region>.+?)\s+Deltakere')
 _RELIST = re.compile(
     r'^(?P<ovelse>.+?)\s*\((?P<scope>KM|DM)\s*-\s*(?P<region>[^)]+)\)$')
 # '25m KM - Grov' / '25m DM - Spesialrevolver' (bare '25m KM -' too):
@@ -311,18 +307,12 @@ def _classify(detail, comp):
                     name, classes, person_podium))
             continue
 
-        fused = _FUSED.match(navn)
+        relist = _RELIST.match(navn)
         scope_name = ovelse_name = navn_region = None
-        if fused:
-            scope_name = fused.group('scope').lower()
-            ovelse_name = fused.group('ovelse')
-            navn_region = fused.group('region')
-        else:
-            relist = _RELIST.match(navn)
-            if relist:
-                scope_name = relist.group('scope').lower()
-                ovelse_name = relist.group('ovelse')
-                navn_region = relist.group('region')
+        if relist:
+            scope_name = relist.group('scope').lower()
+            ovelse_name = relist.group('ovelse')
+            navn_region = relist.group('region')
         if scope_name:
             out[scope_name].extend(_sections_from_classes(
                 ovelse_name, classes, person_podium, region=navn_region))
