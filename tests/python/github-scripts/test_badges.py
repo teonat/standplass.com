@@ -95,9 +95,13 @@ class DeployState(unittest.TestCase):
 
 
 class FreshnessMessage(unittest.TestCase):
-    def test_as_of_date(self):
+    def test_updated_with_unambiguous_date(self):
         self.assertEqual(freshness_message('2026-11-28'),
-                         'as of 2026-11-28')
+                         'updated 28 Nov 2026')
+
+    def test_single_digit_day_and_january(self):
+        self.assertEqual(freshness_message('2027-01-05'),
+                         'updated 5 Jan 2027')
 
 
 if __name__ == '__main__':

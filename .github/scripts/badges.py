@@ -50,8 +50,15 @@ def deploy_state(check_runs):
 
 
 def freshness_message(date):
-    """'2026-11-28' -> 'as of 2026-11-28'"""
-    return f'as of {date}'
+    """'2026-11-28' -> 'updated 28 Nov 2026'
+
+    Month names, not ISO digits: a badge is read at a glance, and
+    '28 Nov' cannot be misread the way '11-28' can.
+    """
+    months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+              'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    year, month, day = date.split('-')
+    return f'updated {int(day)} {months[int(month) - 1]} {year}'
 
 
 def main(argv=None):
