@@ -6,10 +6,13 @@ utfall-{year}.json shape). Statuses live only in the parsed details —
 the API results carry none.
 
 Rules (spec: 2026-11-26-skammekroken-design.md):
-1. Every stevne, all six homes: ovelser[].classes[].rows[],
+1. Every stevne, all seven homes: ovelser[].classes[].rows[],
    ovelser[].classes[].teams[], km/dm .sections[].rows[], km/dm
-   .lag[].teams[]. T96 øvelser are included — unlike the mestere
-   classification, nothing here is championship-only.
+   .lag[].teams[], and finale[].rounds[].rows[]. T96 øvelser are
+   included — unlike the mestere classification, nothing here is
+   championship-only. Finale rows never dedup (rule 4): a finale
+   participant's qualification rows carry no status, so a finale
+   status row is the person's only face for that comp.
 2. Individual rows need status AND personId; team rows with a status
    expand to one entry per member with a personId, carrying the lag
    marker and the team's name.
@@ -27,7 +30,8 @@ Rules (spec: 2026-11-26-skammekroken-design.md):
 
 utfall_census walks the same bundle and reports the raw home counts
 plus the built index's totals, so index coverage stays reconcilable:
-entries = ovelser_pid + km_pid + dm_pid − deduped + team_members.
+entries = ovelser_pid + km_pid + dm_pid + finale_pid − deduped
++ team_members.
 """
 import json
 import os
@@ -56,7 +60,8 @@ def _year_comps(branch, year, root):
 
 def _individual_rows(detail):
     """(home, ovelse, klasse, row) for every status-carrying individual
-    row — the øvelser classes and the km/dm sections."""
+    row — the øvelser classes, the km/dm sections, and the finale
+    overlay rounds."""
     for ovelse in detail.get('ovelser') or []:
         navn = (ovelse.get('navn') or '').strip()
         for cls in ovelse.get('classes') or []:
@@ -70,6 +75,13 @@ def _individual_rows(detail):
             for r in section.get('rows') or []:
                 if isinstance(r, dict) and r.get('status'):
                     yield (scope, navn, section.get('klasse'), r)
+    for entry in detail.get('finale') or []:
+        klasse = entry.get('klasse')
+        for rd in entry.get('rounds') or []:
+            navn = (rd.get('navn') or '').strip()
+            for r in rd.get('rows') or []:
+                if isinstance(r, dict) and r.get('status'):
+                    yield ('finale', navn, klasse, r)
 
 
 def _team_rows(detail):
@@ -113,6 +125,7 @@ def _scan(branch, year, root):
     counts = {'ovelser_rows': 0, 'ovelser_pid': 0,
               'km_rows': 0, 'km_pid': 0,
               'dm_rows': 0, 'dm_pid': 0,
+              'finale_rows': 0, 'finale_pid': 0,
               'lag_teams': 0, 'team_members': 0, 'deduped': 0}
     persons = {}
     comps = {}
@@ -127,7 +140,7 @@ def _scan(branch, year, root):
             continue
         cid = comp['id']
 
-        per_home = {'ovelser': [], 'km': [], 'dm': []}
+        per_home = {'ovelser': [], 'km': [], 'dm': [], 'finale': []}
         for home, navn, klasse, r in _individual_rows(detail):
             counts[home + '_rows'] += 1
             if not r.get('personId'):
@@ -145,7 +158,10 @@ def _scan(branch, year, root):
         kept = [(pid, e) for pid, e in per_home['ovelser']
                 if (pid, e['status'], e['ovelse']) not in km_keys]
         counts['deduped'] += len(per_home['ovelser']) - len(kept)
-        kept += [pe for scope in ('km', 'dm') for pe in per_home[scope]]
+        # finale rows flow as-is — they have no øvelser twin to
+        # dedup against (rule 1)
+        kept += [pe for scope in ('km', 'dm', 'finale')
+                 for pe in per_home[scope]]
 
         for home, navn, klasse, t in _team_rows(detail):
             counts['lag_teams'] += 1
