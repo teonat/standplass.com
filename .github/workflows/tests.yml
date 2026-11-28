@@ -36,19 +36,24 @@ jobs:
           cp coverage/coverage-summary.json "$RUNNER_TEMP/head-js.json"
       - name: Base coverage (PR only)
         if: github.event_name == 'pull_request'
+        env:
+          # env indirection: never interpolate the ref into bash quotes
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          MB=$(git merge-base "origin/${{ github.event.pull_request.base.ref }}" HEAD)
+          MB=$(git merge-base "origin/$BASE_REF" HEAD)
           git diff --name-only "$MB" HEAD > "$RUNNER_TEMP/changed.txt"
           if git cat-file -e "$MB:tests/js" 2>/dev/null; then
             PREV=$(git rev-parse HEAD)
             git checkout --detach "$MB"
+            # best-effort: a red merge-base must not fail this job or
+            # suppress the head-side report — c8 flushes its report even
+            # when the wrapped tests fail (verified), so only the delta
+            # degrades, never the PR's own signal
             npx c8 --all --include 'public/js/**/*.js' \
               --reporter=json-summary \
-              node --test tests/js/*.test.js
+              node --test tests/js/*.test.js || true
             cp coverage/coverage-summary.json "$RUNNER_TEMP/base-js.json"
             git checkout "$PREV"
-          else
-            echo '(JS coverage: delta starts on the next PR — main predates the tests/js layout)' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Report
         run: |
@@ -81,18 +86,20 @@ jobs:
           coverage json -o "$RUNNER_TEMP/head-py.json"
       - name: Base coverage (PR only)
         if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          MB=$(git merge-base "origin/${{ github.event.pull_request.base.ref }}" HEAD)
+          MB=$(git merge-base "origin/$BASE_REF" HEAD)
           git diff --name-only "$MB" HEAD > "$RUNNER_TEMP/changed.txt"
           if git cat-file -e "$MB:tests/python/github-scripts" 2>/dev/null; then
             PREV=$(git rev-parse HEAD)
             git checkout --detach "$MB"
+            # best-effort, same rationale as the js job: a red
+            # merge-base degrades the delta, not the PR's own report
             coverage run --branch --source=.github/scripts \
-              -m pytest tests/python/github-scripts/ -q
+              -m pytest tests/python/github-scripts/ -q || true
             coverage json -o "$RUNNER_TEMP/base-py.json"
             git checkout "$PREV"
-          else
-            echo '(Python coverage: delta starts on the next PR — main predates the tests/python layout)' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Report
         run: |
