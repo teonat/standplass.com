@@ -206,7 +206,8 @@ def parse_plain_no(text):
     # medals (owner ruling) — their rows are sum-only re-lists that
     # never enter the row lists, but the printed Gull/Sølv/Bronse are
     # stamped on the matching qualification rows after the loop (the
-    # Task 7 leon pattern), and every row is captured into the finale
+    # leon Medaljematch stamping pattern), and every row is captured
+    # into the finale
     # overlay (the viewer-fidelity ruling: a modal viewer sees the
     # finale machinery behind the medals). 'finale_entry' is the
     # overlay class entry the current section feeds; 'finale_medals'
@@ -936,7 +937,8 @@ def _stamp_plainno_finale_medals(ovelser, finale_medals):
     The finale's printed Gull/Sølv/Bronse are the official NM medals —
     they override the qualification pos ranking. Each medal is matched
     to a qualification row by normalized name + club (with a prefix
-    fallback for name variants), the Task 7 leon pattern. Non-medalist
+    fallback for name variants), the leon Medaljematch stamping
+    pattern. Non-medalist
     top-3 rows (qualification pos 1/2/3 without a finale medal) get
     ``medal: False`` to suppress pos-based medal derivation in
     ``_person_podium`` — otherwise a pos-2 row would derive Sølv and
@@ -982,8 +984,8 @@ def _match_plainno_medal_row(medal_name, medal_club, rows):
     Exact normalized name+club first, then a prefix fallback (the
     finale may print a name variant). Club matching is
     case-insensitive with trailing dots stripped ('Bærum Pk' ==
-    'Bærum PK'). Mirrors the Task 7 leon matcher for the first two
-    passes.
+    'Bærum PK'). Mirrors the leon finale-medal matcher for the first
+    two passes.
 
     The Finpistol finale sections print long-form club names
     ('Sola Pistolklubb') where the qualification table prints the

@@ -2176,7 +2176,8 @@ class ParsePlainNoSectionTitles(unittest.TestCase):
         self.assertEqual(dns['club'], 'Trondheim SS')
         self.assertEqual(dns['status'], 'DNS')
         # the finale's printed medal is the official one — it
-        # stamps onto the qualification row (the Task 7b pattern)
+        # stamps onto the qualification row (the leon
+        # Medaljematch stamping pattern)
         self.assertEqual(rows[0]['medal'], 'Gull')
 
     def test_junk_lines_and_status_rows_never_become_ovelser(self):
