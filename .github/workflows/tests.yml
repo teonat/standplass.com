@@ -19,6 +19,8 @@ concurrency:
 jobs:
   test-js:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       # fetch-depth: 0 — the base-side step needs git merge-base, which
       # requires history (checkout's default depth-1 clone breaks it).
@@ -76,6 +78,8 @@ jobs:
 
   test-python:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
