@@ -21,7 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      checks: write
+    outputs:
+      cov: ${{ steps.coverage.outputs.cov }}
+      delta: ${{ steps.coverage.outputs.delta }}
     steps:
       # fetch-depth: 0 — the base-side step needs git merge-base, which
       # requires history (checkout's default depth-1 clone breaks it).
@@ -76,31 +78,24 @@ jobs:
         with:
           name: coverage-js
           path: ${{ runner.temp }}/head-js.json
-      - name: Label this check with the coverage
-        # cosmetic: rename our own check run so the PR checks flyout
-        # shows the number. Never fail the job over this.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Export coverage for the coverage check
+        id: coverage
         run: |
-          PCT=$(jq '(.total.lines.pct*10|round)/10' "$RUNNER_TEMP/head-js.json")
-          # check runs attach to the PR head SHA; github.sha is the merge
-          # commit on pull_request events, which carries no job checks
-          SHA="${{ github.event.pull_request.head.sha || github.sha }}"
-          ID=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs" \
-            --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-js\" and .status == \"in_progress\") | .id")
-          if [ -n "$ID" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
-              -f name="test-js — JS coverage $PCT%"
-          else
-            echo "own check run not found; leaving name unchanged"
+          L=$(jq '(.total.lines.pct*10|round)/10' "$RUNNER_TEMP/head-js.json")
+          echo "cov=$L%" >> "$GITHUB_OUTPUT"
+          if [ -f "$RUNNER_TEMP/base-js.json" ]; then
+            D=$(jq -s '((.[0].total.lines.pct - .[1].total.lines.pct)*10|round)/10' \
+              "$RUNNER_TEMP/head-js.json" "$RUNNER_TEMP/base-js.json")
+            echo "delta= ($(printf '%+.1f' "$D"))" >> "$GITHUB_OUTPUT"
           fi
 
   test-python:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      checks: write
+    outputs:
+      cov: ${{ steps.coverage.outputs.cov }}
+      delta: ${{ steps.coverage.outputs.delta }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -151,25 +146,29 @@ jobs:
         with:
           name: coverage-py
           path: ${{ runner.temp }}/head-py.json
-      - name: Label this check with the coverage
-        # cosmetic: rename our own check run so the PR checks flyout
-        # shows the number. Never fail the job over this.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Export coverage for the coverage check
+        id: coverage
         run: |
-          PCT=$(jq '(.totals.covered_lines/.totals.num_statements*1000|round)/10' "$RUNNER_TEMP/head-py.json")
-          # check runs attach to the PR head SHA; github.sha is the merge
-          # commit on pull_request events, which carries no job checks
-          SHA="${{ github.event.pull_request.head.sha || github.sha }}"
-          ID=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs" \
-            --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-python\" and .status == \"in_progress\") | .id")
-          if [ -n "$ID" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
-              -f name="test-python — Python coverage $PCT%"
-          else
-            echo "own check run not found; leaving name unchanged"
+          L=$(jq '(.totals.covered_lines/.totals.num_statements*1000|round)/10' "$RUNNER_TEMP/head-py.json")
+          echo "cov=$L%" >> "$GITHUB_OUTPUT"
+          if [ -f "$RUNNER_TEMP/base-py.json" ]; then
+            D=$(jq -s '(((.[0].totals.covered_lines/.[0].totals.num_statements) - (.[1].totals.covered_lines/.[1].totals.num_statements))*1000|round)/10' \
+              "$RUNNER_TEMP/head-py.json" "$RUNNER_TEMP/base-py.json")
+            echo "delta= ($(printf '%+.1f' "$D"))" >> "$GITHUB_OUTPUT"
           fi
+
+  coverage:
+    # The dedicated coverage check: its name carries the numbers so
+    # they show directly in the PR checks flyout. Actions locks its
+    # own check-run names (verified live), so a job whose name is
+    # built from the test jobs' outputs is the only native way.
+    needs: [test-js, test-python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    name: coverage — js ${{ needs.test-js.outputs.cov }}${{ needs.test-js.outputs.delta }} · py ${{ needs.test-python.outputs.cov }}${{ needs.test-python.outputs.delta }}
+    steps:
+      - run: echo "Coverage detail lives in this run's job Summary (JS counts every public/js module — untested reads 0% by convention)."
 
   publish-badges:
     # README endpoint badges (readme-badges design): publishes badge
