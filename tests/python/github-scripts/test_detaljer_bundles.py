@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for .github/scripts/detaljer_bundles.py — run directly:
 
-    python3 .github/scripts/test_detaljer_bundles.py
+    python3 tests/python/github-scripts/test_detaljer_bundles.py
 """
 
 import os

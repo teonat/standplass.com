@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for .github/scripts/result_detail_census.py — run directly:
 
-    python3 .github/scripts/test_result_detail_census.py
+    python3 tests/python/github-scripts/test_result_detail_census.py
 """
 
 import os

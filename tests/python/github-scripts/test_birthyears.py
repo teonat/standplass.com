@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for .github/scripts/birthyears.py — run directly:
 
-    python3 .github/scripts/test_birthyears.py
+    python3 tests/python/github-scripts/test_birthyears.py
 """
 
 import os

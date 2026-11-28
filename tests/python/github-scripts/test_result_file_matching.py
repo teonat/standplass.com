@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for .github/scripts/result_file_matching.py — run directly:
 
-    python3 .github/scripts/test_result_file_matching.py
+    python3 tests/python/github-scripts/test_result_file_matching.py
 """
 
 import os

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for .github/scripts/parse_result_files.py — run directly:
 
-    python3 .github/scripts/test_parse_result_files.py
+    python3 tests/python/github-scripts/test_parse_result_files.py
 """
 
 import os
