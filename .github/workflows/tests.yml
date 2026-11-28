@@ -8,6 +8,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 12 * * *'  # daily badge refresh + test heartbeat
   workflow_dispatch:
 
 concurrency:
@@ -65,6 +67,12 @@ jobs:
             python3 .github/scripts/coverage_report.py c8 \
               "$RUNNER_TEMP/head-js.json"
           fi
+      - name: Upload coverage for badges
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-js
+          path: ${{ runner.temp }}/head-js.json
 
   test-python:
     runs-on: ubuntu-latest
@@ -111,4 +119,83 @@ jobs:
           else
             python3 .github/scripts/coverage_report.py covpy \
               "$RUNNER_TEMP/head-py.json" --root "$GITHUB_WORKSPACE"
+          fi
+      - name: Upload coverage for badges
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-py
+          path: ${{ runner.temp }}/head-py.json
+
+  publish-badges:
+    # README endpoint badges (readme-badges design): publishes badge
+    # JSONs to the `badges` branch. Runs on pushes to main and the
+    # daily schedule, never on PRs. The two test jobs stay parallel
+    # and self-contained; this job only consumes their artifacts.
+    needs: [test-js, test-python]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+      - name: Wait for the Cloudflare build, then publish badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="${{ github.repository }}"
+          CR="$RUNNER_TEMP/cr.json"
+          CF='cloudflare-workers-and-pages'
+
+          # newest of the last 10 commits that has a Cloudflare check
+          # run (walk-back covers [skip ci] commits)
+          FOUND=""
+          for SHA in $(git log --format=%H -n 10); do
+            gh api "repos/$REPO/commits/$SHA/check-runs" > "$CR"
+            if jq -e ".check_runs[] | select(.app.slug == \"$CF\")" "$CR" > /dev/null; then
+              FOUND="$SHA"; break
+            fi
+          done
+
+          if [ -z "$FOUND" ]; then
+            echo "no Cloudflare check run on the last 10 commits; badge reads unknown"
+            printf '{"total_count": 0, "check_runs": []}' > "$CR"
+          else
+            # if still running, wait (static-asset builds take ~a minute)
+            for i in $(seq 1 30); do
+              STATUS=$(jq -r ".check_runs[] | select(.app.slug == \"$CF\") | .status" "$CR")
+              [ "$STATUS" = "completed" ] && break
+              echo "cloudflare build $STATUS; waiting"
+              sleep 20
+              gh api "repos/$REPO/commits/$FOUND/check-runs" > "$CR"
+            done
+          fi
+
+          DATE=$(git log -1 --format=%cs -- public/data)
+          python3 .github/scripts/badges.py write --out-dir "$RUNNER_TEMP/badges" \
+            --js coverage-js/head-js.json --py coverage-py/head-py.json \
+            --deploy "$CR" --freshness "$DATE"
+
+          # publish to the badges branch (badges.py runs BEFORE the
+          # branch dance — it must exist in the tree when invoked)
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin badges || true
+          if git show-ref --verify --quiet refs/remotes/origin/badges; then
+            git checkout -B badges origin/badges
+          else
+            git checkout --orphan badges
+            git rm -rf --quiet .
+          fi
+          cp "$RUNNER_TEMP/badges/"*.json .
+          git add coverage-js.json coverage-py.json deploy.json data-fresh.json
+          if git diff --staged --quiet; then
+            echo "badges unchanged"
+          else
+            git commit -m "badges: update"
+            git push origin badges
           fi
