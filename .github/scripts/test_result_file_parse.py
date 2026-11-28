@@ -4765,8 +4765,8 @@ class ParseBlinkenChampCodeDigit(unittest.TestCase):
 
 
 class ParserVersionBump(unittest.TestCase):
-    def test_parser_version_is_19(self):
-        self.assertEqual(PARSER_VERSION, 19)
+    def test_parser_version_is_20(self):
+        self.assertEqual(PARSER_VERSION, 20)
 
 
 class ParseResultDispatch(unittest.TestCase):
