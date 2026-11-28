@@ -1682,20 +1682,20 @@ def _join_stacked(words):
 
 
 _BLINKEN_OVELSE = re.compile(r'^(.+?) Max poeng\s*:\s*\d+\s*$')
-_BLINKEN_CODE = re.compile(r'^\d+[A-Z]+\s*-\s*')
+_BLINKEN_CODE = re.compile(r'^\d+[A-Z]+\d*\s*-\s*')
 _BLINKEN_KLASSE = re.compile(
     r'^Klasse (\S+) Klubb ((?:\d+ )+)X OS Total Mrk OR Premie\s*$'
 )
 _BLINKEN_CHAMP_OVELSE = re.compile(
-    r'^\d+[A-Z]+\s*-\s*(.+?) \((KM|DM)[^)]*\) Deltakere\s*:\s*(\d+)\s*$'
+    r'^\d+[A-Z]+\d*\s*-\s*(.+?) \((KM|DM)[^)]*\) Deltakere\s*:\s*(\d+)\s*$'
 )
 _BLINKEN_CHAMP_KLASSE = re.compile(
     r'^Klasse (\S+) Klubb ((?:\d+ )+)X OS Total Medalje\s*$'
 )
 _BLINKEN_LAG_OVELSE = re.compile(
-    r'^Lag \d+[A-Z]+\s*-\s*(.+?) \((KM|DM)[^)]*\)\s*$'
+    r'^Lag \d+[A-Z]+\d*\s*-\s*(.+?) \((KM|DM)[^)]*\)\s*$'
 )
-_BLINKEN_LAG_PLAIN = re.compile(r'^Lag \d+[A-Z]+\s*-\s*\S')
+_BLINKEN_LAG_PLAIN = re.compile(r'^Lag \d+[A-Z]+\d*\s*-\s*\S')
 _BLINKEN_LAG_KLASSE = re.compile(
     r'^Klasse (\S+) ((?:\d+ )+)X Total Mrk\s*$'
 )

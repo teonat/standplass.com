@@ -4076,6 +4076,56 @@ class ParseBlinkenChampLag(unittest.TestCase):
         self.assertEqual(len(detail['km']['lag'][0]['teams']), 1)
 
 
+class ParseBlinkenChampCodeDigit(unittest.TestCase):
+    """Øvelse codes with a trailing digit before the dash ('1M1 - ')
+    must route their championship and lag tables into the shared
+    championship shape exactly like '6F - ' codes do — with the narrow
+    code prefix the KM and Lag re-lists of such stevner landed in the
+    plain øvelse's class and doubled every championship shooter."""
+
+    def test_trailing_digit_code_routes_champ_and_lag(self):
+        text = (
+            'Event #312\n'
+            '1M1 - Magnum 1 felt Max poeng : 100\n'
+            'Deltakere : 2\n'
+            'Klasse A Klubb 1 2 3 4 5 6 7 8 9 10 11 12 '
+            'X OS Total Mrk OR Premie\n'
+            '1 Gisle Enge Å Odda PK 30 30 30 30 30 30 30 30 '
+            '30 30 30 30 12 360\n'
+            '1M1 - Magnum 1 felt (KM Hordaland) Deltakere: 2\n'
+            'Klasse Å Klubb 1 2 3 4 5 6 7 8 9 10 11 12 '
+            'X OS Total Medalje\n'
+            '1 Gisle Enge Odda PK 30 30 30 30 30 30 30 30 '
+            '30 30 30 30 12 360 G\n'
+            'Lag 1M1 - Magnum 1 felt (KM Hordaland)\n'
+            'Klasse A 1 2 3 4 5 6 7 8 9 10 11 12 X Total Mrk\n'
+            '1 Odda PK 1 Eirik Djønne(360) '
+            '30 30 30 30 30 30 30 30 30 30 30 30 12 360 G\n'
+            'Sjur Børve(280)\n'
+        )
+        detail = parse_blinken(text)
+        plain = next(o for o in detail['ovelser']
+                     if o['navn'] == 'Magnum 1 felt')
+        self.assertEqual(
+            {c['klasse']: len(c['rows']) for c in plain['classes']},
+            {'A': 1})
+        sec = next(s for s in detail['km']['sections'] if s['klasse'] == 'Å')
+        self.assertEqual(sec['navn'], 'KM: Magnum 1 felt')
+        gisle = sec['rows'][0]
+        self.assertEqual(gisle['name'], 'Gisle Enge')
+        self.assertEqual(gisle['medal'], 'Gull')
+        self.assertEqual(gisle['sum'], 360)
+        lag = next(l for l in detail['km']['lag'] if l['klasse'] == 'A')
+        self.assertEqual(lag['navn'], 'KM Lag: Magnum 1 felt')
+        team = lag['teams'][0]
+        self.assertEqual(team['team'], 'Odda PK 1')
+        self.assertEqual(team['medal'], 'Gull')
+        self.assertEqual(team['sum'], 360)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in team['members']],
+            [('Eirik Djønne', 360), ('Sjur Børve', 280)])
+
+
 class ParserVersionBump(unittest.TestCase):
     def test_parser_version_is_19(self):
         self.assertEqual(PARSER_VERSION, 19)
