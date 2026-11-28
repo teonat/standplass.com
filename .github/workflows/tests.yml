@@ -84,7 +84,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PCT=$(jq '(.total.lines.pct*10|round)/10' "$RUNNER_TEMP/head-js.json")
-          ID=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs" \
+          # check runs attach to the PR head SHA; github.sha is the merge
+          # commit on pull_request events, which carries no job checks
+          SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          ID=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs" \
             --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-js\" and .status == \"in_progress\") | .id")
           if [ -n "$ID" ]; then
             gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
@@ -156,7 +159,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PCT=$(jq '(.totals.covered_lines/.totals.num_statements*1000|round)/10' "$RUNNER_TEMP/head-py.json")
-          ID=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs" \
+          # check runs attach to the PR head SHA; github.sha is the merge
+          # commit on pull_request events, which carries no job checks
+          SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          ID=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs" \
             --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-python\" and .status == \"in_progress\") | .id")
           if [ -n "$ID" ]; then
             gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
