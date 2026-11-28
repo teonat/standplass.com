@@ -2453,13 +2453,15 @@ class ParseDatotidMultiOvelse(unittest.TestCase):
     def test_two_ovelser_separated(self):
         self.assertEqual(len(self.detail['ovelser']), 2)
 
-    def test_ovelser_carry_fallback_navn(self):
-        # The form-style 'Stevne:' lines don't carry the øvelse name on
-        # the same line, so both fall back to 'Ukjent'.  The name
-        # extraction is a separate concern; the bucket fix is about
-        # separation, and these are distinct øvelse dicts.
-        for o in self.detail['ovelser']:
-            self.assertEqual(o['navn'], 'Ukjent')
+    def test_ovelser_carry_the_wrapped_navn(self):
+        # The form-style 'Stevne:' lines carry the øvelse navn
+        # wrapped onto the adjacent spec lines — the extraction reads
+        # it from there ('7SP 25m hurtig Maks …' above, '
+        # spesialpistol poengsum: …' below).
+        self.assertEqual(
+            [o['navn'] for o in self.detail['ovelser']],
+            ['7SP 25m hurtig spesialpistol',
+             '7SR 25m hurtig spesialrevolver'])
 
     def test_ovelse_0_klasse_b_kjesbu(self):
         ovelse = self.detail['ovelser'][0]
@@ -2546,6 +2548,403 @@ class ParseDatotidMultiOvelse(unittest.TestCase):
                         return r
         raise AssertionError(
             f'row not found in øvelse: {klasse} / {name}')
+
+
+class ParseDatotidKmChamp(unittest.TestCase):
+    """datotid-km-champ.pdf — Spesialfelt KM, felt 2021 (comp
+    0a9fa2e1-…, pages 1–3 of six).  Every øvelse prints three
+    sections: the class table ('Stevne: <navn> … Maks poengsum'), the
+    championship standings ('Stevne: [navn] Dato/tid: … Mesterskap:
+    [KM] <region>'), and the team table ('… Mesterskap lag: KM
+    <region>').  The championship lines must route into the shared
+    championship shape instead of opening 'Ukjent' øvelser (the
+    navn-less standings line), forking code-navn øvelser ('1SM2'),
+    and dumping team rows into the standings table — the shapes
+    that tripled championship shooters and printed team lines as
+    persons."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-km-champ.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_ovelser_are_the_class_tables_only(self):
+        self.assertEqual(
+            [(o['navn'], [(c['klasse'], len(c['rows']))
+                          for c in o['classes']])
+             for o in self.detail['ovelser']],
+            [('1SM1 Magnumfelt 1', [('A', 14)]),
+             ('1SM2 Magnumfelt 2', [('A', 11)]),
+             ('1SP Spesialpistol', [('A', 12)])])
+
+    def test_km_sections(self):
+        self.assertEqual(
+            [(s['navn'], s['klasse'], len(s['rows']))
+             for s in self.detail['km']['sections']],
+            [('KM: 1SM1 Magnumfelt 1', 'Å', 11),
+             ('KM: 1SM2 Magnumfelt 2', 'Å', 8)])
+
+    def test_km_medal_rows(self):
+        rows = self.detail['km']['sections'][0]['rows']
+        self.assertEqual(
+            [(r.get('medal'), r['name'], r['sum']) for r in rows[:4]],
+            [('Gull', 'Sigbjørn Andersen', 77),
+             ('Sølv', 'Øyvind Aurstad', 70),
+             ('Bronse', 'Terje Kolstad', 70),
+             (None, 'Torstein Vikan', 66)])
+        # the medal word prints in the pos column — the pos is absent
+        self.assertNotIn('pos', rows[0])
+        self.assertEqual(rows[3]['pos'], 4)
+        self.assertEqual(
+            sum(cell[0] for cell in rows[0]['series']), 77)
+
+    def test_km_lag_teams(self):
+        self.assertEqual(
+            [(l['navn'], l['klasse'], len(l['teams']))
+             for l in self.detail['km']['lag']],
+            [('KM Lag: 1SM1 Magnumfelt 1', 'Å', 2),
+             ('KM Lag: 1SM2 Magnumfelt 2', 'Å', 1)])
+
+    def test_team_rows(self):
+        teams = self.detail['km']['lag'][0]['teams']
+        first, second = teams
+        self.assertEqual(first['team'], 'Verdal Sportsskytterlag 1')
+        self.assertEqual(first['medal'], 'Gull')
+        self.assertEqual(first['sum'], 208)
+        self.assertEqual(first['ix'], 44)
+        self.assertEqual(
+            sum(cell[0] for cell in first['series']), 208)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in first['members']],
+            [('Sigbjørn Andersen', 77), ('Knut Inge Kjesbu', 61),
+             ('Terje Kolstad', 70)])
+        self.assertEqual(second['team'], 'Verdal Sportsskytterlag 2')
+        self.assertEqual(second['pos'], 2)
+        self.assertEqual(second['sum'], 163)
+        self.assertNotIn('medal', second)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in second['members']],
+            [('Torstein Vikan', 66), ('Espen Normann', 44),
+             ('Jon Vuku', 53)])
+
+    def test_lag_members_wrap_around_the_team_row(self):
+        team = self.detail['km']['lag'][1]['teams'][0]
+        self.assertEqual(team['team'], 'Verdal Sportsskytterlag 1')
+        self.assertEqual(team['medal'], 'Gull')
+        self.assertEqual(team['sum'], 209)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in team['members']],
+            [('Sigbjørn Andersen', 72), ('Torstein Vikan', 68),
+             ('Terje Kolstad', 69)])
+
+    def test_footer_junk_never_fuses(self):
+        pool = [r['name'] for o in self.detail['ovelser']
+                for c in o['classes'] for r in c['rows']]
+        pool += [r['name'] for s in self.detail['km']['sections']
+                 for r in s['rows']]
+        pool += [t['team'] for l in self.detail['km']['lag']
+                 for t in l['teams']]
+        pool += [m['name'] for l in self.detail['km']['lag']
+                 for t in l['teams'] for m in t['members']]
+        for text in pool:
+            self.assertNotRegex(text, r'HTML|file:|31\.5\.2021')
+
+
+class ParseDatotidAddressFallback(unittest.TestCase):
+    """datotid-address-fallback.pdf — Østerdalsfelt dag 1, felt 2021
+    (comp 3c0dc0ef-…, pages 1–4 of twenty).  The comp prints no clean
+    'Stevne: <navn> Maks poengsum' line for its first øvelse: the
+    address block carries a bare 'Stevne:' form label, and the
+    øvelse's spec line wraps its 'Maks poengsum' onto the next line.
+    The whole-text fallback match therefore swallows the entire spec
+    line ('1M Militærfelt Dato/tid: … Deltakere: 70') as the øvelse
+    navn — which then flowed into the championship section navns.  The
+    fallback navn must cut at the first field keyword like every
+    other Stevne line."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES,
+                             'datotid-address-fallback.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_fallback_navn_cuts_at_field_keyword(self):
+        self.assertEqual(
+            [o['navn'] for o in self.detail['ovelser']],
+            ['1M Militærfelt'])
+
+    def test_champ_sections_inherit_the_cut_navn(self):
+        self.assertEqual(
+            [(s['navn'], s['klasse'], len(s['rows']))
+             for s in self.detail['dm']['sections']],
+            [('DM: 1M Militærfelt', 'K', 9),
+             ('DM: 1M Militærfelt', 'V55', 5)])
+
+    def test_dm_medal_rows(self):
+        rows = self.detail['dm']['sections'][0]['rows']
+        self.assertEqual(
+            (rows[0].get('medal'), rows[0]['name'], rows[0]['sum']),
+            ('Gull', 'Ingrid Karoline Hervard', 91))
+
+
+class ParseDatotidDmLagGap(unittest.TestCase):
+    """datotid-dm-lag-gap.pdf — NNM Felt 2026 FG (comp 17ce5190-…,
+    pages 7–8 of fifteen).  The DM lag tables print three club/member
+    column layouts a fixed x0 band cannot split: a horizontally
+    wrapping club cell ('Bodø Sportsskytterklubb' on one line, the
+    members in their own column right of it), a vertically stacked
+    club cell with the member list inline on the team row, and member
+    tails stacked around a row whose club prints inline.  The club is
+    the pooled words left of the widest x0 gap before the first
+    member sum."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-dm-lag-gap.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_club_wraps_horizontally(self):
+        # Jr: the club prints on the line above the row, the team
+        # number below it, the members in their own column
+        team = self.detail['dm']['lag'][0]['teams'][0]
+        self.assertEqual(team['team'], 'Bodø Sportsskytterklubb 1')
+        self.assertEqual(team['medal'], 'Gull')
+        self.assertEqual(team['sum'], 241)
+        self.assertEqual(team['ix'], 52)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in team['members']],
+            [('Tobias Thomassen Jørgensen', 73),
+             ('Guro Aase Helgesdatter Solbakk', 71),
+             ('Nikolai Thomassen Jørgensen', 97)])
+
+    def test_club_stacks_members_inline(self):
+        # K: the club stacks above and below the row, the member list
+        # prints inline on the row itself
+        team = self.detail['dm']['lag'][1]['teams'][0]
+        self.assertEqual(team['team'], 'Bodø Sportsskytterklubb 1')
+        self.assertEqual(team['medal'], 'Gull')
+        self.assertEqual(team['sum'], 252)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in team['members']],
+            [('Susanne Solhaug', 81), ('Paulina Bludzien', 78),
+             ('Ragnhild Kristin Askevold', 93)])
+
+    def test_member_tails_stack_around_inline_row(self):
+        # Å: the Gull team's club and member heads print above the
+        # row, the last member's sum below it; the Sølv team's club
+        # prints inline with its members stacked above
+        gull = self.detail['dm']['lag'][4]['teams'][0]
+        self.assertEqual(gull['team'], 'Bodø Sportsskytterklubb 1')
+        self.assertEqual(gull['sum'], 325)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in gull['members']],
+            [('Holger Hanssen Vilter', 108),
+             ('Simon Engmo Christensen', 108),
+             ('Erik Christensen', 109)])
+        solv = self.detail['dm']['lag'][4]['teams'][1]
+        self.assertEqual(solv['team'], 'Tromsø Pistolklubb 1')
+        self.assertEqual(solv['medal'], 'Sølv')
+        self.assertEqual(solv['sum'], 321)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in solv['members']],
+            [('Bjørn Hugo Kristian Iversen', 109),
+             ('Elias Kalstad Lauritzen', 107),
+             ('Ole Simen Johnsen', 105)])
+
+
+class ParseDatotidLagInline(unittest.TestCase):
+    """datotid-km-lag-inline.pdf — Harstadtreffen 2021 (comp
+    af7be29a-…, pages 5–6 of eleven).  The KM lag tables print the
+    club, team number and full member list inline on the team row,
+    with footer junk (an ISO-datetime + .HTML filename line, a
+    file:/// path line) interleaved at the page bottom."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-km-lag-inline.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_lag_teams(self):
+        self.assertEqual(
+            [(l['navn'], l['klasse'], len(l['teams']))
+             for l in self.detail['km']['lag']],
+            [('KM Lag: 1M Militærfelt', 'Jr', 1),
+             ('KM Lag: 1M Militærfelt', 'V55', 1),
+             ('KM Lag: 1M Militærfelt', 'Å', 11)])
+
+    def test_team_rows(self):
+        teams = self.detail['km']['lag'][2]['teams']
+        gull, solv = teams[0], teams[1]
+        self.assertEqual(gull['team'], 'Tromsø Pistolklubb 1')
+        self.assertEqual(gull['medal'], 'Gull')
+        self.assertEqual(gull['sum'], 259)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in gull['members']],
+            [('Bjørn Hugo Kristian Iversen', 96),
+             ('Ole-Morten Ringmo', 73), ('Odd Erik Lauritzen', 90)])
+        # a member's name can sit as wide a gap from its sum as the
+        # club cell sits from the member column — the club-suffix
+        # word anchors the split, not the widest gap
+        self.assertEqual(solv['team'], 'Harstad Pistolklubb 1')
+        self.assertEqual(solv['medal'], 'Sølv')
+        self.assertEqual(solv['sum'], 249)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in solv['members']],
+            [('Tore Gudbrandsen', 76), ('Stig Indregaard Lilleng', 89),
+             ('Jan-Viggo Solstad', 84)])
+
+    def test_footer_junk_never_fuses(self):
+        pool = [r['name'] for o in self.detail['ovelser']
+                for c in o['classes'] for r in c['rows']]
+        pool += [t['team'] for l in self.detail['km']['lag']
+                 for t in l['teams']]
+        pool += [m['name'] for l in self.detail['km']['lag']
+                 for t in l['teams'] for m in t['members']]
+        for text in pool:
+            self.assertNotRegex(text, r'HTML|file:|2021-09-18|17:57')
+
+
+class ParseDatotidFormLineChamp(unittest.TestCase):
+    """datotid-form-line-champ.pdf — Hurtig Fin/grov KM, felt 2021
+    (comp e42ef6b1-…, pages 2–4 of four).  Each øvelse after the
+    first prints its header form-style: 'Stevne: 600 0,00' with the
+    navn wrapped onto the adjacent spec lines ('7G 25m hurtigpistol
+    Maks …' above, 'grov poengsum: …' below).  The wrapped navn must
+    become the new øvelse's navn — without it the øvelse forks as
+    'Ukjent' and the following navn-less championship sections
+    inherit the wrong navn (or none)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES,
+                             'datotid-form-line-champ.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_form_line_header_carries_the_wrapped_navn(self):
+        self.assertEqual(
+            [(o['navn'], [(c['klasse'], len(c['rows']))
+                          for c in o['classes']])
+             for o in self.detail['ovelser']],
+            [('7G 25m hurtigpistol grov',
+              [('B', 1), ('C', 3), ('D', 0)])])
+
+    def test_øvelse_table_rows(self):
+        rows = self.detail['ovelser'][0]['classes'][0]['rows']
+        self.assertEqual(
+            (rows[0]['pos'], rows[0]['name'], rows[0]['club'],
+             rows[0]['sum']),
+            (1, 'Nils Håvard Dahl', 'Verdal Sportsskytterlag', 544))
+        c_rows = self.detail['ovelser'][0]['classes'][1]['rows']
+        self.assertEqual(
+            [(r['pos'], r['name'], r['sum']) for r in c_rows],
+            [(1, 'Knut Inge Kjesbu', 557),
+             (2, 'Kjell Åke Lappen Andresen', 498),
+             (3, 'Erik Stai', 470)])
+
+    def test_navnless_sections_inherit_the_øvelse_navn(self):
+        self.assertEqual(
+            [(s['navn'], s['klasse'], len(s['rows']))
+             for s in self.detail['km']['sections']
+             if s['navn'] != 'KM: 7F 25m'],
+            [('KM: 7G 25m hurtigpistol grov', 'V65', 1),
+             ('KM: 7G 25m hurtigpistol grov', 'V73', 2),
+             ('KM: 7G 25m hurtigpistol grov', 'Å', 3)])
+
+    def test_no_lag_sections(self):
+        # the lag headers at both ends print no table of their own
+        self.assertNotIn('lag', self.detail['km'])
+
+
+class ParseDatotidLagWideClub(unittest.TestCase):
+    """datotid-lag-wide-club.pdf — 1FGMRSPSR KM1FG, felt 2023 (comp
+    a5a02f37-…, pages 3–4 of the PDF).  The KM lag tables print a
+    club whose intra-club wrap gap ('Ørsta/Volda Pistolklubb') is
+    wider than the club-to-member column gap — the club-suffix word
+    must anchor the club cell, not the widest x0 gap."""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-lag-wide-club.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_wide_club_team(self):
+        teams = self.detail['km']['lag'][0]['teams']
+        first, second = teams
+        self.assertEqual(first['team'], 'Ørsta/Volda Pistolklubb 1')
+        self.assertEqual(first['medal'], 'Gull')
+        self.assertEqual(first['sum'], 294)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in first['members']],
+            [('Kim Henrik Bertheussen Tafjord', 101),
+             ('Ronny Bergmann Stokke', 98),
+             ('Are Andreas Berg', 95)])
+        self.assertEqual(second['team'], 'Ørsta/Volda Pistolklubb 2')
+        self.assertEqual(second['pos'], 2)
+        self.assertEqual(second['sum'], 257)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in second['members']],
+            [('Inge Varholm', 84), ('Mass Langvatn', 84),
+             ('Dag Ola Myklebust', 89)])
+
+    def test_second_øvelse_lag(self):
+        teams = self.detail['km']['lag'][1]['teams']
+        self.assertEqual(teams[0]['team'], 'Ørsta/Volda Pistolklubb 1')
+        self.assertEqual(teams[0]['medal'], 'Gull')
+        self.assertEqual(teams[0]['sum'], 267)
+        self.assertEqual(
+            [(m['name'], m['sum']) for m in teams[0]['members']],
+            [('Are Andreas Berg', 88), ('Mass Langvatn', 83),
+             ('Dag Ola Myklebust', 96)])
+
+
+class ParseDatotidDmStandings(unittest.TestCase):
+    """datotid-dm-standings.pdf — Østerdalsfelt Dag 1, felt 2022
+    (comp e88bea62-…, pages 5–7 of twenty).  The DM standings header
+    is navn-less with its championship value wrapped onto the line
+    above ('… DM Østlandet- Deltakere: 55') — a standalone scope
+    word on an adjacent line decides the scope.  The same lag teams
+    enter both the KM and the DM championship at the same stevne, so
+    both lag tables list them.  (The øvelse and section navns are
+    page-trim artifacts — the fixture starts mid-document; the full
+    file resolves them from its øvelse headers.)"""
+
+    @classmethod
+    def setUpClass(cls):
+        with pdfplumber.open(
+                os.path.join(FIXTURES, 'datotid-dm-standings.pdf')) as pdf:
+            cls.detail = parse_datotid(pdf)
+
+    def test_dm_scope_resolved_from_the_wrapped_value(self):
+        dm = self.detail['dm']['sections']
+        self.assertEqual(len(dm), 1)
+        rows = dm[0]['rows']
+        self.assertEqual(len(rows), 55)
+        self.assertEqual(
+            (rows[0].get('medal'), rows[0]['name'], rows[0]['sum']),
+            ('Gull', 'Erik Bækkevold', 92))
+
+    def test_km_and_dm_lag_both_parse(self):
+        self.assertEqual(
+            [(l['klasse'], len(l['teams']))
+             for l in self.detail['km']['lag']],
+            [('Å', 5)])
+        self.assertEqual(
+            [(l['klasse'], len(l['teams']))
+             for l in self.detail['dm']['lag']],
+            [('Å', 5)])
+
+    def test_parenthesized_club_tail_stays_in_the_team(self):
+        team = self.detail['dm']['lag'][0]['teams'][2]
+        self.assertEqual(team['team'],
+                         'Hamar Sportsskytterklubb (hsk) 1')
+        self.assertEqual(team['pos'], 3)
+        self.assertEqual(team['sum'], 241)
 
 
 class ParseDatotidKvinesdalOvelser(unittest.TestCase):

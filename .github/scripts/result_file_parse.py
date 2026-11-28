@@ -1583,6 +1583,35 @@ _DATOTID_STEVNE_FIELD = re.compile(
 
 # Label words in a Klasse header: '1', '1-2', '1-' (wrapped first half).
 _DATOTID_LABEL = re.compile(r'^\d+(-\d+)?-?$')
+# Championship headers: 'Stevne: [navn] Dato/tid: … Mesterskap:
+# [KM|DM] <region>' (standings) and '… Mesterskap lag: …' (teams).
+_DATOTID_CHAMP = re.compile(r'Mesterskap(?: lag)?:')
+# Footer junk lines the print interleaves mid-table: the source
+# file path, the date + filename line, and the ISO-datetime +
+# filename line.
+_DATOTID_JUNK_LINE = re.compile(
+    r'^file:///|^\d{1,2}\.\d{1,2}\.\d{4}\b.*\.HTML\b'
+    r'|^\d{4}-\d{2}-\d{2}\b', re.IGNORECASE)
+# A lag member's sum token: '(77)' / '(61),'.
+_DATOTID_MEMBER_SUM = re.compile(r'^\((\d+)\),?$')
+# A club tail token between the club-suffix word and the member
+# cell: the parenthesized acronym in 'Hamar Sportsskytterklubb
+# (hsk) 1'.
+_DATOTID_CLUB_TAIL = re.compile(r'^\([A-Za-z.]+\),?$')
+# A form-style øvelse header: the navn is absent, the poengsum value
+# prints instead ('Stevne: 600 0,00'), and the navn wraps onto the
+# adjacent spec lines.
+_DATOTID_FORM_VALUE = re.compile(r'^Stevne:\s*[\d\s,.]+$')
+# Spec-field keywords that terminate the navn on a wrapped øvelse
+# spec line ('7G 25m hurtigpistol Maks Startkontingent: …' — 'Maks'
+# and 'poengsum:' are separate words when the wrap splits the
+# phrase).
+_DATOTID_SPEC_KEYWORD = re.compile(
+    r'^(?:Maks|poengsum|Startkontingent|Premieandel|Dato/tid|'
+    r'Deltakere|bestemann|Stevnenummer|Stevneleder|Telefon|Epost|'
+    r'Hjemmeside|Dommer|Stevne|Mesterskap|Klasse|Postboks)'
+    r'(?::|$)|^Maks$'
+)
 # Anchor column labels whose x0s position the tail columns.
 _DATOTID_ANCHORS = ('InnerX', 'Omsk', 'Sum', 'Oppr.', 'Mrk.', 'Premie')
 # Tolerance for matching a row word to a header anchor column x0.
@@ -1624,13 +1653,30 @@ def parse_datotid(pdf):
     detail = {'generator': 'datotid'}
     texts = [page.extract_text() or '' for page in pdf.pages]
     stevne = _DATOTID_STEVNE.search('\n'.join(texts))
-    fallback_navn = stevne.group(1).strip() if stevne else 'Ukjent'
+    if stevne:
+        # the lazy navn group runs to the end of its line whenever
+        # 'Maks poengsum' wraps onto the next line ('\s*' crosses the
+        # newline) — cut the fallback navn at the first field keyword
+        # like every other Stevne line, so a whole spec line ('1M
+        # Militærfelt Dato/tid: … Deltakere: 70') never becomes the
+        # øvelse navn
+        fallback_navn = (_extract_datotid_navn(stevne.group(0))
+                         or stevne.group(1).strip())
+    else:
+        fallback_navn = 'Ukjent'
 
     ovelser = []
+    champs = {'km': {'sections': [], 'lag': []},
+              'dm': {'sections': [], 'lag': []}}
     current_ovelse = None
     current_from_full_spec = False
     current_class = None
     current_hdr = None
+    # championship context while a 'Mesterskap:'/'Mesterskap lag:'
+    # Stevne line's tables flow: ('sections'|'lag', scope, navn) —
+    # the navn is the øvelse being re-listed (the championship line
+    # prints a code-only or no navn at all)
+    champ_mode = None
     for pageno, page in enumerate(pdf.pages):
         words = page.extract_words(
             x_tolerance=1.5, y_tolerance=2, keep_blank_chars=False
@@ -1644,9 +1690,64 @@ def parse_datotid(pdf):
         taken = set()
         for i, line in enumerate(lines_sorted):
             joined = ' '.join(w['text'] for w in line)
+            if _DATOTID_JUNK_LINE.match(joined):
+                # footer junk interleaved mid-table — its words must
+                # not stack onto the rows around it
+                taken.update(id(w) for w in line)
+                continue
             if 'Stevne:' in joined:
+                champ = _DATOTID_CHAMP.search(joined)
+                if champ and 'Maks poengsum' not in joined:
+                    # championship standings ('Mesterskap:') or team
+                    # ('Mesterskap lag:') header — the section's navn
+                    # is the øvelse it re-lists
+                    scope = None
+                    m = re.search(r'Mesterskap(?: lag)?:\s*(KM|DM)\b',
+                                  joined)
+                    if m:
+                        scope = m.group(1).lower()
+                    else:
+                        # the value wraps to the adjacent lines (the
+                        # navn-less header's 'DM Østlandet-' prints on
+                        # the line above) — a standalone scope word
+                        # there decides; region-only values (no scope
+                        # word anywhere) are KM prints
+                        top = line[0]['top']
+                        for j2 in range(max(0, i - 2),
+                                       min(len(lines_sorted), i + 3)):
+                            other = lines_sorted[j2]
+                            if other is line or (
+                                    abs(other[0]['top'] - top) > 15):
+                                continue
+                            m2 = re.search(
+                                r'\b(KM|DM)\b',
+                                ' '.join(w['text'] for w in other))
+                            if m2:
+                                scope = m2.group(1).lower()
+                                break
+                    if scope is None:
+                        scope = 'km'
+                    navn = (current_ovelse['navn']
+                            if current_ovelse is not None
+                            and current_ovelse['navn'] != 'Ukjent'
+                            else (_extract_datotid_navn(joined)
+                                  or 'Ukjent'))
+                    champ_mode = (
+                        'lag' if ' lag' in champ.group(0) else 'sections',
+                        scope, navn)
+                    current_class = None
+                    current_hdr = None
+                    taken.update(id(w) for w in line)
+                    continue
                 navn = _extract_datotid_navn(joined)
+                if navn is None and _DATOTID_FORM_VALUE.match(joined):
+                    # a form-style øvelse header ('Stevne: 600 0,00')
+                    # carries its navn wrapped onto the adjacent spec
+                    # lines ('7G 25m hurtigpistol Maks …' above, 'grov
+                    # poengsum: …' below)
+                    navn = _datotid_wrapped_navn(lines_sorted, i)
                 has_maks = 'Maks poengsum' in joined
+                champ_mode = None
                 if current_ovelse is None:
                     current_ovelse = _datotid_ovelse(
                         navn or fallback_navn, ovelser)
@@ -1689,6 +1790,24 @@ def parse_datotid(pdf):
                         current_ovelse = _datotid_ovelse(
                             fallback_navn, ovelser)
                         current_from_full_spec = False
+                    if champ_mode is not None:
+                        # the championship line's table: the class
+                        # opens on the championship entry, not on the
+                        # øvelse
+                        kind, scope, navn = champ_mode
+                        if kind == 'lag':
+                            current_class = _champ_entry(
+                                champs[scope]['lag'],
+                                f'{scope.upper()} Lag: {navn}',
+                                hdr['klasse'], 'teams')
+                        else:
+                            current_class = _champ_entry(
+                                champs[scope]['sections'],
+                                f'{scope.upper()}: {navn}',
+                                hdr['klasse'], 'rows')
+                        current_hdr = hdr
+                        taken.update(id(w) for w in line)
+                        continue
                     classes = current_ovelse['classes']
                     if classes and classes[-1]['klasse'] == hdr['klasse']:
                         current_class = classes[-1]
@@ -1699,12 +1818,15 @@ def parse_datotid(pdf):
                     current_hdr = hdr
                     taken.update(id(w) for w in line)
                     continue
-            # Row line: first word is a digit, a class is current, and
-            # the line carries a digit at the Sum-column anchor (this
-            # rejects wrapped-label continuation lines, which never
-            # reach Sum).
+            # Row line: first word is a digit (or a medal word in a
+            # championship table), a class is current, and the line
+            # carries a digit at the Sum-column anchor (this rejects
+            # wrapped-label continuation lines, which never reach
+            # Sum).
             first = line[0]
-            if (first['text'].isdigit()
+            first_medal = first['text'] in _MEDALS
+            if ((first['text'].isdigit()
+                 or (first_medal and champ_mode is not None))
                     and current_class is not None
                     and current_hdr is not None
                     and 'Sum' in current_hdr['anchors']):
@@ -1713,10 +1835,15 @@ def parse_datotid(pdf):
                 if sumw and sumw['text'].rstrip('*').isdigit():
                     number_lines.append({
                         'top': first['top'],
-                        'pos': int(first['text']),
+                        'pos': (int(first['text'])
+                                if first['text'].isdigit() else None),
+                        'medal': first['text'] if first_medal else None,
                         'line': line,
                         'class': current_class,
                         'hdr': current_hdr,
+                        'rows_key': ('teams' if champ_mode is not None
+                                     and champ_mode[0] == 'lag'
+                                     else 'rows'),
                     })
                     taken.update(id(w) for w in line)
         if not number_lines:
@@ -1734,11 +1861,19 @@ def parse_datotid(pdf):
                     and word['x0'] < nearest['hdr']['series_start']):
                 nearest.setdefault('stacked', []).append(word)
         for row in number_lines:
-            entry = _parse_datotid_row(row)
+            if row['rows_key'] == 'teams':
+                entry = _parse_datotid_team_row(row)
+            else:
+                entry = _parse_datotid_row(row)
             if entry:
-                row['class']['rows'].append(entry)
+                row['class'][row['rows_key']].append(entry)
 
     detail['ovelser'] = ovelser
+    for key, champ in champs.items():
+        if champ['sections'] or champ['lag']:
+            detail[key] = {
+                k: v for k, v in champ.items() if v
+            }
     return detail
 
 
@@ -1761,6 +1896,38 @@ def _extract_datotid_navn(joined):
     if not rest or not any(c.isalpha() for c in rest):
         return None
     return rest
+
+
+def _datotid_wrapped_navn(lines_sorted, i):
+    """Extract the øvelse navn wrapped around a form-style header.
+
+    A form-style øvelse header prints only the poengsum value after
+    'Stevne:' ('Stevne: 600 0,00'); its navn wraps onto the adjacent
+    spec lines — the head before the first field keyword on the line
+    above ('7G 25m hurtigpistol Maks …'), the tail before the keyword
+    on the line below ('grov poengsum: …').  Only spec lines carry a
+    keyword; a table row or footer next to the header contributes
+    nothing.  Returns None when no adjacent line is a spec line.
+    """
+    top = lines_sorted[i][0]['top']
+    parts = []
+    for j in (i - 1, i + 1):
+        if not (0 <= j < len(lines_sorted)):
+            continue
+        other = sorted(lines_sorted[j], key=lambda w: w['x0'])
+        if abs(other[0]['top'] - top) > 15:
+            continue
+        if not any(_DATOTID_SPEC_KEYWORD.match(w['text'])
+                   for w in other):
+            continue
+        for w in other:
+            if _DATOTID_SPEC_KEYWORD.match(w['text']):
+                break
+            parts.append((w['top'], w['x0'], w['text']))
+    if not parts:
+        return None
+    text = ' '.join(p[2] for p in sorted(parts))
+    return text if any(c.isalpha() for c in text) else None
 
 
 def _datotid_ovelse(navn, ovelser):
@@ -1876,7 +2043,13 @@ def _parse_datotid_row(row):
     """
     line = row['line']
     hdr = row['hdr']
-    entry = {'pos': row['pos']}
+    entry = {}
+    if row.get('pos') is not None:
+        entry['pos'] = row['pos']
+    if row.get('medal'):
+        # championship standings print the medal word in the pos
+        # column ('Gull Sigbjørn Andersen …') — the pos is absent
+        entry['medal'] = row['medal']
     # Series: digit words in [series_start, InnerX) minus the subtotal
     # columns identified by the header.
     sub_keys = {round(x / 5) for x in hdr['subtotal_x0s']}
@@ -1934,6 +2107,135 @@ def _parse_datotid_row(row):
         if pw and re.fullmatch(r'\d+\*?', pw['text']):
             entry['premie'] = int(pw['text'].rstrip('*'))
     return entry
+
+
+def _parse_datotid_team_row(row):
+    """Parse one championship lag team row.
+
+    The team line prints the medal or team number in the pos column
+    and the series cells with the totals; the club, the team number
+    and the member list ('Name (sum), …') print in the region between
+    — inline on the row, wrapped across the lines around it, or any
+    mix of the two. The club cell and the member cell are separate
+    table columns: the club is the pooled words left of the widest x0
+    gap before the first member sum (a horizontally wrapping club
+    keeps its column gap to the members), plus every lone digit word
+    (the team number, wherever it prints); the rest is the member
+    cell, each member ending in '(sum)'.
+    """
+    line = row['line']
+    hdr = row['hdr']
+    team = {}
+    if row.get('medal'):
+        team['medal'] = row['medal']
+    if row.get('pos') is not None:
+        team['pos'] = row['pos']
+    sub_keys = {round(x / 5) for x in hdr['subtotal_x0s']}
+    series = []
+    for w in line:
+        if not (hdr['series_start'] <= w['x0'] < hdr['anchors']['InnerX']):
+            continue
+        if round(w['x0'] / 5) in sub_keys:
+            continue
+        if w['text'].isdigit():
+            series.append([int(w['text']), None])
+    ixw = _datotid_col_word(line, hdr['anchors']['InnerX'])
+    sumw = _datotid_col_word(line, hdr['anchors']['Sum'])
+    if not (ixw and ixw['text'].isdigit()
+            and sumw and sumw['text'].rstrip('*').isdigit()):
+        return None
+    team['series'] = series
+    team['ix'] = int(ixw['text'])
+    team['sum'] = int(sumw['text'])
+    # pooled club/member words: the row line's own region plus the
+    # stacked words within the row window (x0 below series_start)
+    pos_x1 = line[0]['x1']
+    pooled = [w for w in line
+              if w['x0'] >= pos_x1 and w['x0'] < hdr['series_start']]
+    pooled += row.get('stacked', [])
+    if not pooled:
+        return None
+    anchors = [w for w in pooled if _DATOTID_MEMBER_SUM.match(w['text'])]
+    if anchors:
+        # the member cell starts at the leftmost member sum
+        left = min(w['x0'] for w in anchors)
+        pre = [w for w in pooled if w['x0'] <= left]
+        # a club-suffix word (…klubb, …lag, PK) anchors the club cell:
+        # the club runs up to the last one before the member cell,
+        # plus digit and parenthesized-acronym tails (the team number,
+        # '(hsk)'). A wide club wraps with an intra-club gap wider
+        # than its gap to the member column, and a member name can
+        # sit as wide a gap from its sum — so the widest-gap split is
+        # only the fallback for clubs without a suffix word
+        suffix_edge = None
+        for w in pre:
+            if _looks_like_club([w['text'].rstrip('.,')]):
+                if suffix_edge is None or w['x0'] > suffix_edge:
+                    suffix_edge = w['x0']
+        if suffix_edge is not None:
+            club_words = [w for w in pre if w['x0'] <= suffix_edge]
+            member_words = [w for w in pooled if w['x0'] > left]
+            for w in pre:
+                if w['x0'] > suffix_edge:
+                    if (w['text'].isdigit()
+                            or _DATOTID_CLUB_TAIL.match(w['text'])):
+                        club_words.append(w)
+                    else:
+                        member_words.append(w)
+        else:
+            x0s = sorted({round(w['x0']) for w in pre})
+            if len(x0s) >= 2:
+                gaps = [(x0s[i + 1] - x0s[i], x0s[i])
+                        for i in range(len(x0s) - 1)]
+                edge = max(gaps)[1]
+            else:
+                edge = x0s[0] if x0s else None
+            if edge is not None:
+                club_words = [w for w in pre if round(w['x0']) <= edge]
+                member_words = [w for w in pooled
+                                if round(w['x0']) > edge]
+            else:
+                club_words = []
+                member_words = pooled
+    else:
+        # no member sums — the whole cell is the club (a team whose
+        # member list the print omits)
+        club_words = pooled
+        member_words = []
+    # the team number can print in the club band or in its own slot
+    # left of the member column — a lone digit word is never part of
+    # a member name, so it joins the club string
+    number_words = [w for w in member_words if w['text'].isdigit()]
+    if number_words:
+        member_words = [w for w in member_words
+                        if not w['text'].isdigit()]
+        club_words += number_words
+    team['team'] = _join_stacked(club_words)
+    if not team['team']:
+        return None
+    team['members'] = _datotid_team_members(member_words)
+    return team
+
+
+def _datotid_team_members(words):
+    """Member names with sums from a team's wrapped member cell.
+
+    Each member ends in '(sum)'; a name wrapping around the team
+    row fuses in top-sorted word order ('Knut Inge' above the row,
+    'Kjesbu (61)' below → 'Knut Inge Kjesbu' 61). Words without a
+    sum anchor (a member whose sum the print omits) are dropped —
+    best-effort, per the team-grammar ceiling."""
+    if not words:
+        return []
+    text = ' '.join(w['text'] for w in
+                    sorted(words, key=lambda w: (w['top'], w['x0'])))
+    members = []
+    for m in re.finditer(r'([\wÅÆØåæø.-]+(?: [\wÅÆØåæø.-]+)*)\s*\((\d+)\)',
+                         text):
+        name = ' '.join(m.group(1).split())
+        if name:
+            members.append({'name': name, 'sum': int(m.group(2))})
+    return members
 
 
 def _join_stacked(words):
