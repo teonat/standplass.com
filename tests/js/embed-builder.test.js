@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassEmbedBuilder = require('../public/js/embed-builder.js');
+var StandplassEmbedBuilder = require('../../public/js/embed-builder.js');
 
 var snippet = StandplassEmbedBuilder.buildSnippet('felt', '?klubb=eksempel&club=eksempelklubb');
 assert.ok(snippet.indexOf('<standplass-results') !== -1, 'should emit a <standplass-results> element');

@@ -1,11 +1,11 @@
 'use strict';
 var assert = require('node:assert');
-var MP = require('../public/js/mesterskap-page.js');
+var MP = require('../../public/js/mesterskap-page.js');
 // Cross-module globals the page module references at call time (same
 // pattern as every other page test in this repo).
-global.StandplassMestereData = require('../public/js/mestere-data.js');
-global.StandplassDataTable = require('../public/js/data-table.js');
-global.StandplassFormat = require('../public/js/format.js');
+global.StandplassMestereData = require('../../public/js/mestere-data.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+global.StandplassFormat = require('../../public/js/format.js');
 
 // ── Test data: the published mestere-{year}.json shape ─────────────────
 
@@ -463,7 +463,7 @@ assert.deepStrictEqual(MP.regionFilterAvailability(availRows, { krets: ['Hedmark
 // initially-hidden filter groups rely on it against .filter-group's
 // display:flex.
 var fs = require('node:fs');
-var styles = fs.readFileSync(__dirname + '/../public/styles.css', 'utf8');
+var styles = fs.readFileSync(__dirname + '/../../public/styles.css', 'utf8');
 assert.ok(styles.indexOf('.filter-group--inactive') !== -1,
     'styles.css carries the .filter-group--inactive greying rule');
 assert.ok(styles.indexOf('.filter-group[hidden]') !== -1,
@@ -485,7 +485,7 @@ assert.ok(styles.indexOf('#mesterskap-root .stevner-comp-btn') !== -1
 
 // The resultfile modal (ruling 15) must be loaded by the page — the
 // Arrangement links die without it.
-var page = fs.readFileSync(__dirname + '/../public/mesterskap/index.html', 'utf8');
+var page = fs.readFileSync(__dirname + '/../../public/mesterskap/index.html', 'utf8');
 assert.ok(page.indexOf('/js/resultfile-modal.js') !== -1,
     'the mesterskap page loads the resultfile modal script');
 

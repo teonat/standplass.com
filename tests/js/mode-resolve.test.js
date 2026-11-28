@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassModeResolve = require('../public/js/mode-resolve.js');
+var StandplassModeResolve = require('../../public/js/mode-resolve.js');
 
 assert.strictEqual(
     StandplassModeResolve.resolveMode({ attrMode: 'dark', explicitMode: 'light', stored: 'light', prefersDark: false }),

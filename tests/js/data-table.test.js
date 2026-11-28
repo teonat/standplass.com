@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassDataTable = require('../public/js/data-table.js');
+var StandplassDataTable = require('../../public/js/data-table.js');
 
 // --- visibleColumns ---
 
@@ -163,7 +163,7 @@ assert.strictEqual(typeof StandplassDataTable.wirePicker, 'function', 'wirePicke
 // stats-bar Kolonner button reuses the Fold-alle look and carries no
 // dt-picker-btn class at all. Fake-DOM stand-ins, the filter-widgets
 // convention.
-global.StandplassFilterWidgets = global.StandplassFilterWidgets || require('../public/js/filter-widgets.js');
+global.StandplassFilterWidgets = global.StandplassFilterWidgets || require('../../public/js/filter-widgets.js');
 function wpEl() {
     return {
         listeners: {},

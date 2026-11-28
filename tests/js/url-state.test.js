@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassUrlState = require('../public/js/url-state.js');
+var StandplassUrlState = require('../../public/js/url-state.js');
 
 global.window = { location: { search: '', pathname: '/felt' } };
 global.history = {

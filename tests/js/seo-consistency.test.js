@@ -12,10 +12,10 @@
 var assert = require('node:assert');
 var fs = require('node:fs');
 
-var robots = fs.readFileSync(__dirname + '/../public/robots.txt', 'utf8');
-var sitemap = fs.readFileSync(__dirname + '/../public/sitemap.xml', 'utf8');
-var llms = fs.readFileSync(__dirname + '/../public/llms.txt', 'utf8');
-var headersFile = fs.readFileSync(__dirname + '/../public/_headers', 'utf8');
+var robots = fs.readFileSync(__dirname + '/../../public/robots.txt', 'utf8');
+var sitemap = fs.readFileSync(__dirname + '/../../public/sitemap.xml', 'utf8');
+var llms = fs.readFileSync(__dirname + '/../../public/llms.txt', 'utf8');
+var headersFile = fs.readFileSync(__dirname + '/../../public/_headers', 'utf8');
 
 // --- robots.txt, parsed into per-crawler groups ----------------------
 function parseGroups(text) {
@@ -97,7 +97,7 @@ locs.forEach(function (loc) {
     var pathname = new URL(loc).pathname || '/';
     var file = htmlSpecial[pathname] ||
         pathname.replace(/^\//, '').replace(/\/$/, '') + '.html';
-    var html = fs.readFileSync(__dirname + '/../public/' + file, 'utf8');
+    var html = fs.readFileSync(__dirname + '/../../public/' + file, 'utf8');
     var title = (/<title>([^<]*)<\/title>/.exec(html) || [])[1];
     var og = (/property="og:title" content="([^"]*)"/.exec(html) || [])[1];
     var twitter = (/name="twitter:title" content="([^"]*)"/.exec(html) || [])[1];

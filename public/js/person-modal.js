@@ -567,7 +567,7 @@ var StandplassPersonModal = (function () {
         svgContainer.innerHTML = svg;
         // ponytail: guarded because tests exercise renderChart against plain
         // {innerHTML} stand-ins with no real DOM behind them (see
-        // test/person-modal.test.js) — real callers always pass an element.
+        // tests/js/person-modal.test.js) — real callers always pass an element.
         if (typeof svgContainer.querySelector === 'function') {
             return wireChartInteractions(svgContainer, pts, metric, opts);
         }

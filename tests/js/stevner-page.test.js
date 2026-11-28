@@ -2,11 +2,11 @@
 var assert = require('node:assert');
 // resolveKlubbParam decodes ?klubb= via StandplassFormat.decodeIdList, a
 // browser global -- shim it here the same way comp-modal.test.js does.
-global.StandplassFormat = require('../public/js/format.js');
-global.StandplassDataTable = require('../public/js/data-table.js');
-global.StandplassRankingBand = require('../public/js/ranking-band.js');
-var SP = require('../public/js/stevner-page.js');
-var PM = require('../public/js/person-modal.js');
+global.StandplassFormat = require('../../public/js/format.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+global.StandplassRankingBand = require('../../public/js/ranking-band.js');
+var SP = require('../../public/js/stevner-page.js');
+var PM = require('../../public/js/person-modal.js');
 
 // flattenRows must hand the chart a *date-only* string (nsf-ui.js:2166 does
 // `comp.startDate.slice(0, 10)`): person-modal.js keys its "best result per

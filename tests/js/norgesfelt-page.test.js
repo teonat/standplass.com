@@ -2,9 +2,9 @@ var assert = require('assert');
 // NP's club-param helpers delegate to format.js's hardened implementations —
 // shim the browser global before requiring, the same way
 // terminliste-page.test.js does.
-global.StandplassFormat = require('../public/js/format.js');
-global.StandplassDataTable = require('../public/js/data-table.js');
-var NP = require('../public/js/norgesfelt-page.js');
+global.StandplassFormat = require('../../public/js/format.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+var NP = require('../../public/js/norgesfelt-page.js');
 
 // normalizeClub / matchesClub -- same substring-match convention as
 // stevner-page.js (duplicated on purpose, see norgesfelt-page.js's own
@@ -197,7 +197,7 @@ assert.ok(StandplassDataTable.renderTable('norgesfelt-search', nfSpecFull, nfSta
 
 // the CSS hide classes are gone for good — source pins
 var fs = require('fs');
-var nfSrc = fs.readFileSync(__dirname + '/../public/js/norgesfelt-page.js', 'utf8');
+var nfSrc = fs.readFileSync(__dirname + '/../../public/js/norgesfelt-page.js', 'utf8');
 assert.ok(nfSrc.indexOf('norgesfelt-mobile-hide') < 0 && nfSrc.indexOf('norgesfelt-tablet-hide') < 0,
     'no norgesfelt hide classes remain in the page source');
 // the Kolonner button lives INSIDE the filter row (owner QA: a
@@ -208,7 +208,7 @@ assert.ok(nfSrc.indexOf('filters.appendChild') >= 0,
     'the Kolonner button is appended into the filter row');
 assert.ok(nfSrc.indexOf('searchPickerSig') >= 0 && nfSrc.indexOf('toppPickerSig') >= 0,
     'both pickers guard re-wiring by a column-set signature');
-var cssSrc = fs.readFileSync(__dirname + '/../public/styles.css', 'utf8');
+var cssSrc = fs.readFileSync(__dirname + '/../../public/styles.css', 'utf8');
 assert.ok(cssSrc.indexOf('norgesfelt-mobile-hide') < 0 && cssSrc.indexOf('norgesfelt-tablet-hide') < 0
     && cssSrc.indexOf('terminliste-mobile-hide') < 0 && cssSrc.indexOf('terminliste-tablet-hide') < 0,
     'no hide-class rules remain in the stylesheet');

@@ -5,10 +5,10 @@ var assert = require('node:assert');
 // gracefully there, but Node still emits a warning per access. Silence
 // just the warning channel to keep this file's output clean.
 process.removeAllListeners('warning');
-global.StandplassFormat = require('../public/js/format.js');
+global.StandplassFormat = require('../../public/js/format.js');
 // renderResultsBody renders through the shared base now
-global.StandplassDataTable = require('../public/js/data-table.js');
-var CM = require('../public/js/comp-modal.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+var CM = require('../../public/js/comp-modal.js');
 
 var events = [
     { discipline: 'Grovfelt', class: 'A', entryFee: 150 },
@@ -134,7 +134,7 @@ CM.fetchResults('env-test', mockFetch).then(function (results) {
     // and the org list -- each endpoint gets its own fixture. The org request
     // routes through nsf-orgs.js (the shared module production pages use),
     // exercising that delegation instead of comp-modal's direct fallback.
-    global.StandplassNsfOrgs = require('../public/js/nsf-orgs.js');
+    global.StandplassNsfOrgs = require('../../public/js/nsf-orgs.js');
     var jsonResponse = function (body) {
         return Promise.resolve({ ok: true, json: function () { return Promise.resolve(body); } });
     };

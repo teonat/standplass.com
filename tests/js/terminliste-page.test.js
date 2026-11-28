@@ -2,10 +2,10 @@ var assert = require('assert');
 // TP's id-list helpers delegate to format.js's hardened implementations —
 // shim the browser global before requiring, the same way
 // stevner-page.test.js does.
-global.StandplassFormat = require('../public/js/format.js');
+global.StandplassFormat = require('../../public/js/format.js');
 // terminlisteTableSpec renders through the shared base -- same load order
-global.StandplassDataTable = require('../public/js/data-table.js');
-var TP = require('../public/js/terminliste-page.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+var TP = require('../../public/js/terminliste-page.js');
 
 // Shape mirrors the live branchlist response. Includes a deleted branch
 // and a deleted group, both dropped.
@@ -275,7 +275,7 @@ assert.ok(compactMarkup.indexOf('terminliste-widget-scroll') >= 0, 'widget wrap 
 // bubble, so a listener on the outer #table-wrap never fires and rows
 // past the first page became unreachable (whole-batch review C1).
 var fs = require('fs');
-var tpSrc = fs.readFileSync(__dirname + '/../public/js/terminliste-page.js', 'utf8');
+var tpSrc = fs.readFileSync(__dirname + '/../../public/js/terminliste-page.js', 'utf8');
 assert.ok(tpSrc.indexOf("querySelector('.terminliste-scroll-wrap')") >= 0,
     'the render path re-queries the scroll card (the actual scroll container)');
 assert.ok(tpSrc.indexOf("card.addEventListener('scroll'") >= 0,

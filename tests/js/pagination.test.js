@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassPagination = require('../public/js/pagination.js');
+var StandplassPagination = require('../../public/js/pagination.js');
 
 var allItems = [1, 2, 3, 4, 5];
 function fetchPage(offset, limit) {

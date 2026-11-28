@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassEmbed = require('../public/embed.js');
+var StandplassEmbed = require('../../public/embed.js');
 
 assert.deepStrictEqual(Object.keys(StandplassEmbed.VIEWS).sort(), ['bane', 'felt', 'terminliste']);
 assert.strictEqual(StandplassEmbed.VIEWS.felt.dataBase, '/data/felt');
@@ -46,7 +46,7 @@ assert.strictEqual(StandplassEmbed.safeIdPrefix('', 'bane'), 'bane', 'an empty i
 // module-internal, so this reads the source text.
 var fs = require('fs');
 var path = require('path');
-var embedSource = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'embed.js'), 'utf8');
+var embedSource = fs.readFileSync(path.resolve(__dirname, '../..', 'public', 'embed.js'), 'utf8');
 var dtIdx = embedSource.indexOf("'/js/data-table.js'");
 assert.ok(dtIdx !== -1, 'embed.js loads data-table.js');
 assert.ok(embedSource.indexOf("'/js/resultfile-modal.js'") !== -1,

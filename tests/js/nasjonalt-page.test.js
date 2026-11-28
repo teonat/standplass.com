@@ -1,7 +1,7 @@
 var assert = require('assert');
-global.StandplassKlubbDisciplineGroups = require('../public/js/klubb-discipline-groups.js');
-global.StandplassDataTable = require('../public/js/data-table.js');
-var NP = require('../public/js/nasjonalt-page.js');
+global.StandplassKlubbDisciplineGroups = require('../../public/js/klubb-discipline-groups.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+var NP = require('../../public/js/nasjonalt-page.js');
 
 // Shape mirrors the live branchlist response across multiple branches.
 // Deliberately includes a duplicate discipline id across two
@@ -53,7 +53,7 @@ assert.strictEqual(finfelt.classes[0].code, 'A', 'classCode carried through for 
 // comment for why). Mock groups shaped like klubb-discipline-groups.js's
 // own test fixture (Feltpistol/Spesialfelt/Fin-grovpistol/etc.), plus a
 // PPC group to prove it's correctly excluded here too.
-var DG = require('../public/js/klubb-discipline-groups.js');
+var DG = require('../../public/js/klubb-discipline-groups.js');
 var mockGroups = [
     { name: 'Feltpistol', disciplines: [ { id: 'felt1', name: 'Finfelt', deleted: false } ] },
     { name: 'Spesialfelt', disciplines: [ { id: 'felt2', name: 'Spesialpistol', deleted: false } ] },

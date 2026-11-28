@@ -1,5 +1,5 @@
 var assert = require('assert');
-var KP = require('../public/js/klubb-page.js');
+var KP = require('../../public/js/klubb-page.js');
 
 var url = KP.buildRankingUrl({
     disciplineId: 'd1', orgId: 'org1', year: 2026, numberOfResults: 3
@@ -23,7 +23,7 @@ assert.strictEqual(filtered.length, 1, 'zero and null totalScore entries are dro
 assert.strictEqual(filtered[0].fullName, 'A');
 
 // ── leaderboardCardSpec (batch 1: shared table base) ────────────────────
-var SDT = require('../public/js/data-table.js');
+var SDT = require('../../public/js/data-table.js');
 var lbState = { hidden: {}, runtimeHidden: [], widthTier: null };
 var lbEntries = [
     { position: 1, personId: 'p1', fullName: 'Anne', totalScore: 98.5 },

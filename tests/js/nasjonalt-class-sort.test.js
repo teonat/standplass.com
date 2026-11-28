@@ -1,5 +1,5 @@
 var assert = require('assert');
-var CS = require('../public/js/nasjonalt-class-sort.js');
+var CS = require('../../public/js/nasjonalt-class-sort.js');
 
 function cls(code, name) { return { id: code, name: name || code, code: code }; }
 

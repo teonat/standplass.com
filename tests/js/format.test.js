@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassFormat = require('../public/js/format.js');
+var StandplassFormat = require('../../public/js/format.js');
 
 assert.strictEqual(StandplassFormat.formatDate('2026-08-12T00:00:00Z'), '12. aug 2026');
 assert.strictEqual(

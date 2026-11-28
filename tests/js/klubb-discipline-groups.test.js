@@ -1,5 +1,5 @@
 var assert = require('assert');
-var DG = require('../public/js/klubb-discipline-groups.js');
+var DG = require('../../public/js/klubb-discipline-groups.js');
 
 // Shape mirrors the live branchlist's Pistol branch disciplineGroups,
 // trimmed to just enough to exercise both the Felt union (Feltpistol +

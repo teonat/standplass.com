@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var MD = require('../public/js/mestere-data.js');
+var MD = require('../../public/js/mestere-data.js');
 
 // ── Test data: the published mestere-{year}.json shape ─────────────────
 // Individual podium rows are {medal, personId?, name, club?, sum?}; team

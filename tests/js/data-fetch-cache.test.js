@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var StandplassData = require('../public/js/data-fetch-cache.js');
+var StandplassData = require('../../public/js/data-fetch-cache.js');
 
 var callCount = 0;
 function fakeFetch(url) {

@@ -83,6 +83,10 @@ update-kretser:
 start:
     python3 dev-server.py
 
+# Node suites -- plain node:test runner
+test-js:
+    node --test tests/js/*.test.js
+
 # The consumer pages load embed.js and their data cross-origin from the dev
 # server, so `just start` must be running on :8800; ?origin=... points the
 # rig at another deployment instead (e.g. https://standplass.com).

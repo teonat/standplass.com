@@ -2,10 +2,10 @@
 var assert = require('node:assert');
 // nsf-orgs-style localStorage probing noise guard (see comp-modal.test.js)
 process.removeAllListeners('warning');
-global.StandplassFormat = require('../public/js/format.js');
-global.StandplassDataTable = require('../public/js/data-table.js');
-global.StandplassRankingBand = require('../public/js/ranking-band.js');
-var RFM = require('../public/js/resultfile-modal.js');
+global.StandplassFormat = require('../../public/js/format.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+global.StandplassRankingBand = require('../../public/js/ranking-band.js');
+var RFM = require('../../public/js/resultfile-modal.js');
 
 // ── seriesCellHtml ──────────────────────────────────────────────────────
 

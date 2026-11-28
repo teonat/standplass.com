@@ -2,8 +2,8 @@
 var assert = require('node:assert');
 // person-modal.js resolves the shared band module as a browser global
 // at call time (the site-chrome.test.js pattern for cross-module refs).
-global.StandplassRankingBand = require('../public/js/ranking-band.js');
-var StandplassPersonModal = require('../public/js/person-modal.js');
+global.StandplassRankingBand = require('../../public/js/ranking-band.js');
+var StandplassPersonModal = require('../../public/js/person-modal.js');
 
 assert.strictEqual(StandplassPersonModal.parsePersonFromUrl('?klubb=eksempel'), null);
 assert.deepStrictEqual(
@@ -371,7 +371,7 @@ assert.strictEqual(cols[6].cell({ rankingScore: 98, class: 'B' }),
 // order (the order the table has always shown), rows stamped with
 // data-idx = the entry's FILTER-order index (the chart's dot index, so
 // the row↔dot linking keeps working), formats as above.
-global.StandplassDataTable = require('../public/js/data-table.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
 var pmEntries = [
     { date: '2026-06-01T00:00:00Z', competition: 'Høstfelt', discipline: 'Finfelt', class: 'A', position: 3, score: 90, rankingScore: 0.9 },
     { date: '2026-05-01T00:00:00Z', competition: 'Vårfelt', discipline: 'Grovfelt', class: 'B', position: 1, score: null, rankingScore: null },

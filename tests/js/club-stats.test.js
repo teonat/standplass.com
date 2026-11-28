@@ -1,11 +1,11 @@
 'use strict';
 var assert = require('node:assert');
-var CS = require('../public/js/club-stats-page.js');
-global.StandplassStevnerPage = require('../public/js/stevner-page.js');
+var CS = require('../../public/js/club-stats-page.js');
+global.StandplassStevnerPage = require('../../public/js/stevner-page.js');
 // Cross-module globals the page modules reference at call time (same
 // pattern as every other page test in this repo).
-global.StandplassDataTable = require('../public/js/data-table.js');
-global.StandplassRankingBand = require('../public/js/ranking-band.js');
+global.StandplassDataTable = require('../../public/js/data-table.js');
+global.StandplassRankingBand = require('../../public/js/ranking-band.js');
 
 // ── Test data ──────────────────────────────────────────────────────────
 

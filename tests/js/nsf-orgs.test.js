@@ -15,7 +15,7 @@ global.localStorage = {
     removeItem: function (k) { delete mockStorage[k]; }
 };
 
-var NsfOrgs = require('../public/js/nsf-orgs.js');
+var NsfOrgs = require('../../public/js/nsf-orgs.js');
 
 // filterClubs: excludes federation (1) and krets (2) types
 var clubs = NsfOrgs.filterClubs(rawOrgs);
@@ -46,11 +46,11 @@ Promise.all([NsfOrgs.ensureOrgs(mockFetch), NsfOrgs.ensureOrgs(mockFetch)]).then
     assert.strictEqual(kretser[0].name, 'Oslo og Akershus Skyttarkrins');
 
     // Clear require cache for next scenario to reset module-level orgsPromise
-    delete require.cache[require.resolve('../public/js/nsf-orgs.js')];
+    delete require.cache[require.resolve('../../public/js/nsf-orgs.js')];
     mockStorage = {};  // Clear mock storage
 
     // Test failure scenarios: failed fetch doesn't get cached
-    var NsfOrgs2 = require('../public/js/nsf-orgs.js');
+    var NsfOrgs2 = require('../../public/js/nsf-orgs.js');
     failFetchCount = 0;
     var failFetch = function () {
         failFetchCount++;
@@ -63,7 +63,7 @@ Promise.all([NsfOrgs.ensureOrgs(mockFetch), NsfOrgs.ensureOrgs(mockFetch)]).then
     assert.strictEqual(Object.keys(mockStorage).length, 0, 'failed fetch does NOT write to cache');
 
     // After a failed fetch, the next ensureOrgs call should retry (not use cached failure)
-    var NsfOrgs2 = require('../public/js/nsf-orgs.js');
+    var NsfOrgs2 = require('../../public/js/nsf-orgs.js');
     retryFetchCount = 0;
     var retryFetch = function () {
         retryFetchCount++;
@@ -77,11 +77,11 @@ Promise.all([NsfOrgs.ensureOrgs(mockFetch), NsfOrgs.ensureOrgs(mockFetch)]).then
     assert.strictEqual(Object.keys(mockStorage).length, 1, 'successful retry writes to cache');
 
     // Clear require cache for rejection path test
-    delete require.cache[require.resolve('../public/js/nsf-orgs.js')];
+    delete require.cache[require.resolve('../../public/js/nsf-orgs.js')];
     mockStorage = {};
 
     // Test rejection path: fetch rejects (network error etc)
-    var NsfOrgs3 = require('../public/js/nsf-orgs.js');
+    var NsfOrgs3 = require('../../public/js/nsf-orgs.js');
     rejectFetchCount = 0;
     var rejectFetch = function () {
         rejectFetchCount++;
@@ -94,7 +94,7 @@ Promise.all([NsfOrgs.ensureOrgs(mockFetch), NsfOrgs.ensureOrgs(mockFetch)]).then
     assert.strictEqual(Object.keys(mockStorage).length, 0, 'rejected fetch does NOT write to cache');
 
     // After a rejected fetch, the next ensureOrgs call should retry, not return rejected promise
-    var NsfOrgs3 = require('../public/js/nsf-orgs.js');
+    var NsfOrgs3 = require('../../public/js/nsf-orgs.js');
     recoverFetchCount = 0;
     var recoverFetch = function () {
         recoverFetchCount++;

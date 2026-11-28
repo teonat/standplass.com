@@ -1,6 +1,6 @@
 'use strict';
 var assert = require('node:assert');
-var RB = require('../public/js/ranking-band.js');
+var RB = require('../../public/js/ranking-band.js');
 
 // ── bandFor: the owner-confirmed ladder ──────────────────────────────
 // A: ≥97 in class; 85–97 under (B level); <85 2+ under.
