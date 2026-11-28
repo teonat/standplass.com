@@ -34,9 +34,30 @@ sync-bane-year year:
 parse-details:
     python3 .github/scripts/parse_result_files.py
 
-# Full result-file parse -- every year from 2021 (backfill; resumable)
+# Full result-file parse -- every year from 2021 (backfill; resumable).
+# One process per year, in parallel: the workers write disjoint
+# per-(branch, year) bundle files, so this is much faster than a
+# single-process sweep. Do not shard finer than one process per year
+# without measuring core saturation first.
 parse-details-full:
-    FULL_SCAN=true python3 .github/scripts/parse_result_files.py
+    #!/usr/bin/env bash
+    set -euo pipefail
+    years=$(ls public/data/detaljer/*/[0-9][0-9][0-9][0-9].json 2>/dev/null | sed 's#.*/##; s#\.json$##' | sort -u || true)
+    if [ -z "$years" ]; then
+        echo "parse-details-full: no year bundles under public/data/detaljer" >&2
+        exit 1
+    fi
+    echo "parse-details-full: years: $(echo $years)"
+    pids=""
+    for year in $years; do
+        FULL_SCAN=true YEAR="$year" python3 -u .github/scripts/parse_result_files.py &
+        pids="$pids $!"
+    done
+    status=0
+    for pid in $pids; do
+        wait "$pid" || status=1
+    done
+    exit "$status"
 
 # Full result-file parse for one specific year -- e.g. `just parse-details-year 2023`
 parse-details-year year:

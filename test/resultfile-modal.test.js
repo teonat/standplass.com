@@ -221,6 +221,28 @@ assert.ok(body.indexOf('<tr class="dt-group-row"><th scope="colgroup" colspan="5
     'a memberless lag table drops the Medlemmer column (colspan 5)');
 assert.ok(body.indexOf('Ingen rader tolket') !== -1,
     'an øvelse whose rows never attached shows the honest empty message');
+assert.ok(body.indexOf('resultfile-fallback') === -1,
+    'a detail with rows in ≥1 øvelse gets no fallback link');
+
+var emptyDetail = { generator: 'datotid', ovelser: [
+    { navn: 'Fin', classes: [{ klasse: 'Å', rows: [] }] },
+    { navn: 'Grov', classes: [{ klasse: 'Å', rows: [] }] }
+] };
+var guardBody = RFM.renderDetailBody(emptyDetail, comp);
+assert.ok(guardBody.indexOf('Ingen rader tolket i denne øvelsen.') !== -1,
+    'the per-øvelse honest messages stay');
+assert.ok(guardBody.indexOf('resultfile-fallback') !== -1,
+    'an all-empty detail appends the PDF link block');
+assert.ok(guardBody.indexOf('https://example.test/r.pdf') !== -1,
+    'the link targets the comp result file');
+var noOvBody = RFM.renderDetailBody({ ovelser: [] }, comp);
+assert.ok(noOvBody.indexOf('Ingen øvelser funnet i resultatfilen.') !== -1
+    && noOvBody.indexOf('resultfile-fallback') !== -1,
+    'a zero-øvelse detail keeps its message and gains the link');
+assert.ok(RFM.renderDetailBody(emptyDetail).indexOf('<a ') === -1,
+    'no comp means messages only, no anchor');
+assert.ok(RFM.renderFor(emptyDetail, comp).indexOf('https://example.test/r.pdf') !== -1,
+    'renderFor routes the comp so open() shows the link');
 
 // ── status rows (DNS/DNF/DSQ) show and are marked as such ─────────────
 // Owner ruling 2026-11-23: status entries render — with a muted badge
@@ -263,5 +285,163 @@ assert.strictEqual(
     RFM.detailUrl('/data/detaljer', { year: 2025, id: 'x', detailBase: '/data/detaljer/bane' }),
     '/data/detaljer/bane/2025.json',
     'a comp-level detailBase overrides the host default (branch-spanning pages)');
+
+// ── finale sections (the finale overlay's rendering) ────────────────
+// The v19 parser round captures the NM finale machinery (leon's
+// Finalerunde semifinals and Medaljematch, plain-NO's Finaleskyting/
+// Finaleserie) as a top-level `finale` overlay. The modal surfaces
+// each finale class as a section after the øvelse/km tables — its
+// rounds as grouped tables, columns shaped to what the rows carry —
+// and marks finale-qualified øvelse rows with a Finale badge (the
+// muted status-badge pattern; owner ruling 2026-11-27: the modal
+// represents the source PDF).
+
+var finaleDetail = {
+    generator: 'leon',
+    ovelser: [{ navn: 'Silhuettpistol', classes: [{ klasse: 'Åpen', rows: [
+        { pos: 1, name: 'Ole-Harald Aas', club: 'Bærum Pk',
+          series: [[280, null], [97, null]], sum: 567, ix: 12,
+          medal: 'Gull', finale: true },
+        { pos: 9, name: 'Tor Helge Haltvik', club: 'Frosta SSL',
+          series: [[268, null]], sum: 540, ix: 6 }
+    ] }] }],
+    finale: [
+        { klasse: 'Åpen', rounds: [
+            { navn: 'Finalerunde 1. lag', rows: [
+                { name: 'Ole-Harald Aas', club: 'Bærum PK',
+                  series: [[1, null], [1, null], [3, null], [4, null]],
+                  sum: 9, q: true },
+                { name: 'Håvard Hoff', club: 'Ørland SS',
+                  series: [[1, null], [2, null], [1, null], [2, null]],
+                  sum: 6 }
+            ] },
+            { navn: 'Medaljematch', rows: [
+                { name: 'Ole-Harald Aas', club: 'Bærum PK',
+                  series: [[4, null], [2, null]], sum: 22, medal: 'Gull' },
+                { name: 'Mattis Czternasty Hembre', club: 'Bærum PK',
+                  sum: 7 }
+            ] }
+        ] }
+    ]
+};
+
+var finParts = RFM.ovelseSections(finaleDetail);
+assert.strictEqual(finParts.sections.length, 2,
+    'the øvelse sections plus one section per finale class');
+assert.ok(!finParts.sections[0].isFinale,
+    'øvelse sections are not finale sections');
+assert.strictEqual(finParts.sections[1].navn, 'Finale Åpen');
+assert.ok(finParts.sections[1].isFinale,
+    'finale sections carry the isFinale flag');
+assert.ok(!finParts.sections[1].isLag);
+assert.strictEqual(finParts.sections[1].classes.length, 2,
+    'the rounds become the section classes (the group rows)');
+assert.strictEqual(finParts.sections[1].classes[0].klasse,
+    'Finalerunde 1. lag');
+assert.strictEqual(finParts.sections[1].classes[1].klasse,
+    'Medaljematch');
+assert.strictEqual(finParts.sections[1].classes[0].rows[0].name,
+    'Ole-Harald Aas');
+assert.deepStrictEqual(RFM.ovelseSections({ finale: [] }).sections, [],
+    'an empty finale overlay adds no sections');
+
+var finBody = RFM.renderDetailBody(finaleDetail);
+assert.ok(finBody.indexOf('Finale Åpen') > finBody.indexOf('Silhuettpistol'),
+    'finale sections render after the øvelse tables');
+assert.ok(finBody.indexOf('<tr class="dt-group-row"><th scope="colgroup" '
+    + 'colspan="6">Finalerunde 1. lag</th></tr>') !== -1,
+    'round navns render as base group rows (6 columns with the Q marker)');
+assert.ok(finBody.indexOf('<tr class="dt-group-row"><th scope="colgroup" '
+    + 'colspan="6">Medaljematch</th></tr>') !== -1,
+    'the Medaljematch renders as its own group');
+assert.ok(finBody.indexOf('<tr data-dt-row="0"><td>–</td>'
+    + '<td>Ole-Harald Aas</td><td>Bærum PK</td><td>1 1 3 4</td>'
+    + '<td>9</td><td>Q</td></tr>') !== -1,
+    'a Finalerunde row renders name/club/series/sum and its Q marker');
+assert.ok(finBody.indexOf('<tr data-dt-row="1"><td>–</td>'
+    + '<td>Håvard Hoff</td><td>Ørland SS</td><td>1 2 1 2</td>'
+    + '<td>6</td><td>–</td></tr>') !== -1,
+    'a non-advancing finalist renders a dash in the Medaljematch column');
+assert.ok(finBody.indexOf('<tr data-dt-row="2"><td>'
+    + '<span class="medal medal--gold">1</span></td>'
+    + '<td>Ole-Harald Aas</td><td>Bærum PK</td><td>4 2</td>'
+    + '<td>22</td><td>–</td></tr>') !== -1,
+    'a Medaljematch row renders the medal chip in the Medalje column');
+assert.ok(finBody.indexOf('<tr data-dt-row="3"><td>–</td>'
+    + '<td>Mattis Czternasty Hembre</td><td>Bærum PK</td><td>–</td>'
+    + '<td>7</td><td>–</td></tr>') !== -1,
+    'a row without series (the stranded-(so) ceiling) keeps its sum');
+assert.ok(finBody.indexOf('resultfile-fallback') === -1,
+    'finale rows count as rows (no PDF-link fallback)');
+
+// the Finale badge on marked qualification rows — the muted
+// status-badge pattern, appended after the position chip
+var badge = '<span class="resultfile-status" '
+    + 'title="Kvalifisert til finalen">Finale</span>';
+assert.ok(finBody.indexOf(badge) !== -1,
+    'finale-marked qualification rows render the Finale badge');
+assert.strictEqual(finBody.split(badge).length - 1, 1,
+    'only the marked row carries the badge (Haltvik does not)');
+assert.strictEqual(RFM.placeCellHtml({ pos: 1, finale: true }),
+    StandplassRankingBand.positionCellHtml(1)
+        + ' <span class="resultfile-status" title="Kvalifisert til finalen">Finale</span>',
+    'the badge appends after the position chip');
+assert.strictEqual(RFM.placeCellHtml({ pos: 9 }),
+    StandplassRankingBand.positionCellHtml(9),
+    'unmarked rows keep the bare position cell');
+
+// a detail without a finale overlay renders exactly as before — the
+// øvelse tables byte-identical (badges included), the finale sections
+// simply absent
+var noOverlay = JSON.parse(JSON.stringify(finaleDetail));
+delete noOverlay.finale;
+var noOverlayBody = RFM.renderDetailBody(noOverlay);
+assert.ok(finBody.indexOf(noOverlayBody) === 0,
+    'the finale sections append after an unchanged øvelse render');
+assert.ok(noOverlayBody.indexOf('Finale Åpen') === -1,
+    'no finale key means no finale sections');
+assert.ok(body.indexOf('Finale ') === -1,
+    'a detail shaped like today\u2019s (no overlay, no markers) '
+    + 'renders no finale markup at all');
+
+// plain-NO shape: no Q markers anywhere — the Medaljematch column
+// drops (the memberless-lag precedent)
+var plainnoDetail = {
+    generator: 'plain-NO',
+    ovelser: [{ navn: 'Silhuettpistol', classes: [{ klasse: 'Kvinner', rows: [
+        { pos: 1, name: 'Mariell Olsen Vestnes', club: 'Finnsnes PK',
+          series: [[92, null]], sum: 570, ix: 13, finale: true }
+    ] }] }],
+    finale: [
+        { klasse: 'Kvinner', rounds: [{ navn: 'Finaleskyting', rows: [
+            { name: 'Mariell Olsen Vestnes', club: 'Finnsnes PK',
+              series: [[3, null], [2, null]], sum: 30, medal: 'Gull' },
+            { name: 'Ann Helen Aune', club: 'Mysen PL', sum: 15 }
+        ] }] }
+    ]
+};
+var pnBody = RFM.renderDetailBody(plainnoDetail);
+assert.ok(pnBody.indexOf('Finale Kvinner') !== -1,
+    'the plain-NO finale class surfaces as a section too');
+assert.ok(pnBody.indexOf('<tr class="dt-group-row"><th scope="colgroup" '
+    + 'colspan="5">Finaleskyting</th></tr>') !== -1,
+    'a section without Q rows drops the Medaljematch column (colspan 5)');
+
+// a round whose rows all lack series (the stranded-(so) ceiling,
+// hypothetically whole) drops the Serie column the same way
+var strandedDetail = {
+    generator: 'plain-NO',
+    ovelser: [],
+    finale: [{ klasse: 'Junior', rounds: [{ navn: 'Finaleserie', rows: [
+        { name: 'Sondre Risan Haltvik', club: 'Frosta SSL', sum: 4 },
+        { name: 'Lise Mae Alvero Sandnes', club: 'Bodung PK', sum: 4 }
+    ] }] }]
+};
+var stBody = RFM.renderDetailBody(strandedDetail);
+assert.ok(stBody.indexOf('<tr class="dt-group-row"><th scope="colgroup" '
+    + 'colspan="4">Finaleserie</th></tr>') !== -1,
+    'an all-seriesless round drops the Serie column (colspan 4)');
+assert.ok(stBody.indexOf('Sondre Risan Haltvik') !== -1,
+    'a finale-only detail still renders its rows');
 
 console.log('resultfile-modal.test.js: all assertions passed');

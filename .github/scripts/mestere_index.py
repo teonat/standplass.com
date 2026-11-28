@@ -11,9 +11,8 @@ Rules (spec: 2026-11-22-result-details-frontend-design.md):
    an NM section ('Lag: X' øvelser → nmLag).
 2. inrX-extracted detail['km']/['dm'] sections and lag flow as-is.
 3. Øvelse-navn patterns: 'KM|DM Mix-lag: X' → scopeLag klasse 'Mix <class>'
-   'KM: X'/'DM: X' → scope sections; datotid's fused
-   '<ovelse> Dato/tid: … Mesterskap: <KM|DM> <region> Deltakere' →
-   scope section; '(<KM|DM> - <region>)' re-listings → scope section;
+   'KM: X'/'DM: X' → scope sections; '(<KM|DM> - <region>)' re-listings →
+   scope section;
    '25m <KM|DM> - <disc>' labels → scope section named '25m <disc>'
    (a bare label takes the comp's single API øvelse name, else '25m').
    The region named inside a navn is recorded on the section
@@ -47,9 +46,6 @@ POS_TO_MEDAL = {1: 'Gull', 2: 'Sølv', 3: 'Bronse'}
 SCOPE_KEYS = ('km', 'kmLag', 'dm', 'dmLag', 'nm', 'nmLag')
 
 _PREFIX = re.compile(r'^(KM|DM)(?: Mix-lag)?:\s*(.+)$')
-_FUSED = re.compile(
-    r'^(?P<ovelse>.+?)\s+Dato/tid:'
-    r'.*?Mesterskap:\s*(?P<scope>KM|DM)\s+(?P<region>.+?)\s+Deltakere')
 _RELIST = re.compile(
     r'^(?P<ovelse>.+?)\s*\((?P<scope>KM|DM)\s*-\s*(?P<region>[^)]+)\)$')
 # '25m KM - Grov' / '25m DM - Spesialrevolver' (bare '25m KM -' too):
@@ -69,11 +65,19 @@ def mestere_path(branch, year, root='.'):
 def _person_podium(rows, club_map=None):
     """Rank 1–3 rows → podium entries; medal field or pos 1/2/3.
     The club is canonicalized through the comp's API results when
-    the row carries a personId (PDF-printed club as fallback)."""
+    the row carries a personId (PDF-printed club as fallback). The
+    podium stores medal order regardless of the rows' own order —
+    finale medalists attach per person onto standings rows, which
+    read Gull/Bronse/Sølv by sum."""
     club_map = club_map or {}
     podium = []
     for r in rows:
         medal = r.get('medal')
+        if medal is False:
+            # parser marked this row as non-medaling (e.g. a
+            # qualification-top-3 row in a class whose medals come
+            # from a finale table) — suppress pos-based fallback
+            continue
         if medal not in MEDALS:
             medal = POS_TO_MEDAL.get(r.get('pos'))
         if not medal:
@@ -88,6 +92,7 @@ def _person_podium(rows, club_map=None):
         if r.get('sum') is not None:
             entry['sum'] = r['sum']
         podium.append(entry)
+    podium.sort(key=lambda e: MEDALS.index(e['medal']))
     return podium
 
 
@@ -281,6 +286,11 @@ def _classify(detail, comp):
                 out['nmLag'].extend(_mix_lag_sections(
                     navn[len('Mix-lag: '):], classes, club_map))
             else:
+                # premiering families name their finale øvelser
+                # 'Finale <disc>' to keep them apart from the
+                # qualification — the section keeps the bare name
+                if navn.startswith('Finale '):
+                    navn = navn[len('Finale '):]
                 out['nm'].extend(_sections_from_classes(
                     navn, classes, person_podium))
             continue
@@ -297,18 +307,12 @@ def _classify(detail, comp):
                     name, classes, person_podium))
             continue
 
-        fused = _FUSED.match(navn)
+        relist = _RELIST.match(navn)
         scope_name = ovelse_name = navn_region = None
-        if fused:
-            scope_name = fused.group('scope').lower()
-            ovelse_name = fused.group('ovelse')
-            navn_region = fused.group('region')
-        else:
-            relist = _RELIST.match(navn)
-            if relist:
-                scope_name = relist.group('scope').lower()
-                ovelse_name = relist.group('ovelse')
-                navn_region = relist.group('region')
+        if relist:
+            scope_name = relist.group('scope').lower()
+            ovelse_name = relist.group('ovelse')
+            navn_region = relist.group('region')
         if scope_name:
             out[scope_name].extend(_sections_from_classes(
                 ovelse_name, classes, person_podium, region=navn_region))

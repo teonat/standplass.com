@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from detaljer_bundles import bundle_path, write_bundle_if_changed
-from mestere_index import build_mestere_index, mestere_path
+from mestere_index import _person_podium, build_mestere_index, mestere_path
 
 
 def comp(cid, **kw):
@@ -317,21 +317,6 @@ class KmDmClassification(MestereIndexBase):
             {'medal': 'Bronse', 'team': 'TPK3', 'sum': 190},
         ])
 
-    def test_datotid_fused_navn_km_section(self):
-        d = detail('f1', [
-            {'navn': '1F Finfelt Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: KM Nordland Deltakere: 49', 'classes': [
-                {'klasse': 'M', 'rows': [
-                    row('A', pos=1), row('B', pos=2), row('C', pos=3),
-                ]},
-            ]},
-        ])
-        index = self.build('felt', 2022, [comp('f1')], {'f1': d})
-        section = index['comps'][0]['km'][0]
-        self.assertEqual(section['ovelse'], '1F Finfelt')
-        self.assertEqual(section['klasse'], 'M')
-        self.assertEqual(len(section['podium']), 3)
-
     def test_25m_scope_labels(self):
         d = detail('s1', [
             {'navn': '25m KM - Grov', 'classes': [
@@ -498,8 +483,7 @@ class RegionsAndClubs(MestereIndexBase):
 
     def test_navn_region_wins_and_warns(self):
         d = detail('r1', [
-            {'navn': '1F Finfelt Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: KM Nordland Deltakere: 49', 'classes': [
+            {'navn': '1F Finfelt (KM - Nordland)', 'classes': [
                 {'klasse': 'M', 'rows': [
                     row('A', pos=1), row('B', pos=2),
                 ]},
@@ -537,8 +521,7 @@ class RegionsAndClubs(MestereIndexBase):
 
     def test_dm_navn_region_is_distrikt(self):
         d = detail('r3', [
-            {'navn': 'Felt Fin Dato/tid: 11.06.2022 1100 '
-                    'Mesterskap: DM Midt-Norge Deltakere: 49', 'classes': [
+            {'navn': 'Felt Fin (DM - Midt-Norge)', 'classes': [
                 {'klasse': 'M', 'rows': [row('A', pos=1)]},
             ]},
         ])
@@ -597,6 +580,37 @@ class RegionsAndClubs(MestereIndexBase):
         self.assertEqual(podium[1]['club'], 'PDF-klubb')
 
 
+class FinaleOvelseNaming(MestereIndexBase):
+    """Premiering families name their finale øvelser 'Finale <disc>'
+    to keep them apart from the qualification øvelse; the index
+    section keeps the bare discipline name."""
+
+    def test_finale_prefix_stripped_from_nm_section_name(self):
+        d = detail('nm1', [
+            {'navn': 'Finale Finpistol', 'classes': [
+                {'klasse': 'K', 'rows': [
+                    row('Kari Nordmann', pos=1, club='K1', sum_=24),
+                ]},
+            ]},
+            {'navn': 'Finpistol', 'classes': [
+                {'klasse': 'K', 'rows': [
+                    dict(row('Kari Nordmann', pos=1, club='K1',
+                             sum_=549), medal=False),
+                ]},
+                {'klasse': 'M', 'rows': [
+                    row('Ola Nordmann', pos=1, club='K2', sum_=581),
+                ]},
+            ]},
+        ])
+        index = self.build('felt', 2025,
+                           [comp('nm1',
+                                 competitionTypeName='Norgesmesterskap')],
+                           {'nm1': d})
+        entry = index['comps'][0]
+        self.assertEqual([(s['ovelse'], s['klasse']) for s in entry['nm']],
+                         [('Finpistol', 'K'), ('Finpistol', 'M')])
+
+
 class Exclusions(MestereIndexBase):
     def test_comp_without_championships_excluded(self):
         d = detail('p1', [
@@ -611,6 +625,25 @@ class Exclusions(MestereIndexBase):
     def test_mestere_path_shape(self):
         self.assertEqual(mestere_path('felt', 2025),
                          'public/data/felt/mestere-2025.json')
+
+
+class PersonPodiumOrder(unittest.TestCase):
+    """Podiums store medal order regardless of the rows' standings
+    order — finale medalists attach per person onto main-table
+    standings, so the raw row order can read Gull/Bronse/Sølv by sum
+    while every medal is correct per person."""
+
+    def test_rows_in_standings_order_come_out_medal_ordered(self):
+        rows = [
+            {'medal': 'Gull', 'name': 'Aas', 'pos': 4, 'sum': 567},
+            {'medal': 'Bronse', 'name': 'Hembre', 'pos': 2, 'sum': 555},
+            {'medal': 'Sølv', 'name': 'Jenssen', 'pos': 7, 'sum': 552},
+        ]
+        podium = _person_podium(rows)
+        self.assertEqual([p['medal'] for p in podium],
+                         ['Gull', 'Sølv', 'Bronse'])
+        self.assertEqual([p['name'] for p in podium],
+                         ['Aas', 'Jenssen', 'Hembre'])
 
 
 if __name__ == '__main__':

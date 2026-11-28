@@ -108,6 +108,30 @@ class KmDmSections(UtfallIndexBase):
                     'klasse': 'B', 'status': 'DSQ'}]})
 
 
+class FinaleOverlay(UtfallIndexBase):
+    def test_finale_round_rows_reach_the_wall(self):
+        # the silhuett finale prints (2023 shape): a participant row
+        # with a status DNS'd the finale — the qualification rows
+        # carry no status, so the finale round is the row's only home
+        d = detail('c1', [
+            {'navn': 'Silhuettpistol', 'classes': [
+                {'klasse': 'Åpen', 'rows': [
+                    row('Kari Nordmann', club='K1', personId='p1')]}]},
+        ], finale=[
+            {'klasse': 'Åpen', 'rounds': [
+                {'navn': 'Finale Silhuettpistol Finaleserie', 'rows': [
+                    row('Håvard Ellefsen', status='DNS', personId='p2'),
+                    row('Britt Elena Wollan', status='DNS'),
+                ]},
+            ]},
+        ])
+        index = self.build('bane', 2023, [comp('c1')], {'c1': d})
+        self.assertEqual(index['persons'], {'p2': [{
+            'compId': 'c1',
+            'ovelse': 'Finale Silhuettpistol Finaleserie',
+            'klasse': 'Åpen', 'status': 'DNS'}]})
+
+
 class LagTeams(UtfallIndexBase):
     def test_km_dm_lag_teams_expand_to_members(self):
         d = detail('c1', [], km={'lag': [
@@ -241,15 +265,20 @@ class Census(UtfallIndexBase):
                 {'navn': 'KM Lag: Felt Fin', 'klasse': 'Å', 'teams': [
                     {'team': 'T1', 'status': 'DNS', 'members': [
                         {'name': 'M', 'personId': 'p2'},
-                        {'name': 'N'}]}]}]})
+                        {'name': 'N'}]}]}]},
+           finale=[
+               {'klasse': 'Åpen', 'rounds': [
+                   {'navn': 'Finaleskyting', 'rows': [
+                       row('L', status='DNS', personId='p3')]}]}])
         self.setup_year('felt', 2025, [comp('c1')], {'c1': d})
         census = utfall_census('felt', 2025, root=self.root)
         self.assertEqual(census, {
             'ovelser_rows': 2, 'ovelser_pid': 1,
             'km_rows': 1, 'km_pid': 1,
             'dm_rows': 0, 'dm_pid': 0,
+            'finale_rows': 1, 'finale_pid': 1,
             'lag_teams': 1, 'team_members': 1,
-            'deduped': 1, 'entries': 2, 'persons': 2})
+            'deduped': 1, 'entries': 3, 'persons': 3})
 
 
 if __name__ == '__main__':

@@ -33,14 +33,17 @@ var StandplassResultfileModal = (function () {
         return (r.series || []).map(seriesCellHtml).join(' ');
     }
 
-    // Detail files carry three section sources: the program øvelser
-    // (per øvelse, per class), and the inrX championship overlays
+    // Detail files carry four section sources: the program øvelser
+    // (per øvelse, per class), the inrX championship overlays
     // (km/dm sections for individuals, km/dm lag for teams — each
-    // entry one (navn, klasse) pair, regrouped here by navn). Øvelser
-    // whose navn marks a team result ('Lag: X', 'Mix-lag: X', 'KM
-    // Mix-lag: X' — the NM-family shape, where teams print as fused
-    // medal+name rows inside the ordinary øvelser list) become lag
-    // sections with the rows split into teams. maxFeltPoints is a
+    // entry one (navn, klasse) pair, regrouped here by navn), and the
+    // finale overlay (one section per finale class, its rounds as the
+    // section's grouped classes — the viewer-fidelity ruling: the
+    // modal shows the finale machinery behind the stamped medals).
+    // Øvelser whose navn marks a team result ('Lag: X', 'Mix-lag: X',
+    // 'KM Mix-lag: X' — the NM-family shape, where teams print as
+    // fused medal+name rows inside the ordinary øvelser list) become
+    // lag sections with the rows split into teams. maxFeltPoints is a
     // comp-level fact from the PDF header (e.g. 'Maks poeng felt
     // gr. 1: 80') with no per-øvelse mapping in the data — it rides
     // along on the list and renders once in the modal's meta line.
@@ -113,6 +116,20 @@ var StandplassResultfileModal = (function () {
                 sections.push({ navn: entry.navn, isLag: true, classes: entry.classes });
             });
         });
+        (d.finale || []).forEach(function (f) {
+            var rounds = (f.rounds || []).filter(function (rd) {
+                return (rd.rows || []).length;
+            });
+            if (!rounds.length) { return; }
+            sections.push({
+                navn: 'Finale ' + (f.klasse || ''),
+                isFinale: true,
+                isLag: false,
+                classes: rounds.map(function (rd) {
+                    return { klasse: rd.navn || '', rows: rd.rows || [] };
+                })
+            });
+        });
         return { sections: sections, maxFeltPoints: d.maxFeltPoints || null };
     }
 
@@ -170,11 +187,24 @@ var StandplassResultfileModal = (function () {
             + '>' + esc(status) + '</span>';
     }
 
+    // The Finale badge on finale-qualified rows (the leon Finale
+    // column's Q1/Q2, plain-NO's trailing 'Finale' word) — the same
+    // muted marker pattern as the status badges, appended after the
+    // position so a marked row reads "4 Finale".
+    function finaleBadgeHtml() {
+        return '<span class="resultfile-status" title="Kvalifisert til finalen">'
+            + 'Finale</span>';
+    }
+
     function placeCellHtml(r) {
-        if (r.status) { return statusBadgeHtml(r.status); }
-        var n = r.pos != null ? r.pos : (MEDAL_POS[r.medal] || null);
-        if (n != null) { return StandplassRankingBand.positionCellHtml(n); }
-        return '–';
+        var out;
+        if (r.status) {
+            out = statusBadgeHtml(r.status);
+        } else {
+            var n = r.pos != null ? r.pos : (MEDAL_POS[r.medal] || null);
+            out = n != null ? StandplassRankingBand.positionCellHtml(n) : '–';
+        }
+        return r.finale ? out + ' ' + finaleBadgeHtml() : out;
     }
 
     function memberCellHtml(t) {
@@ -214,6 +244,47 @@ var StandplassResultfileModal = (function () {
         { key: 'ix', label: 'Innertreff', cell: function (t) { return t.ix != null ? t.ix : '–'; } }
     ];
 
+    // Finale overlay tables (the Finalerunde/Medaljematch/Finaleskyting
+    // rounds): no position column — the rows carry name/club/series/
+    // sum plus the Q marker and the printed medal. The medal renders
+    // as the medal chip (the site's medal language, mapped through
+    // the medal positions like every Plass column); 'Q' renders as
+    // printed. Rows the parser could not verify (the stranded-(so)
+    // ceiling) carry a sum without series.
+    function finaleMedalCellHtml(r) {
+        var n = MEDAL_POS[r.medal];
+        return n != null ? StandplassRankingBand.positionCellHtml(n) : '–';
+    }
+
+    function finaleSeriesCellHtml(r) {
+        return (r.series || []).length ? seriesCellHtmlForRow(r) : '–';
+    }
+
+    var FINALE_COLUMNS = [
+        { key: 'medal', label: 'Medalje', raw: true, cell: finaleMedalCellHtml },
+        { key: 'name', label: 'Navn', raw: true, cell: personCellHtml },
+        { key: 'club', label: 'Klubb', cell: function (r) { return r.club || '–'; } },
+        { key: 'series', label: 'Serie', raw: true, cell: finaleSeriesCellHtml },
+        { key: 'sum', label: 'Sum', cell: function (r) { return r.sum != null ? r.sum : '–'; } },
+        { key: 'q', label: 'Medaljematch', cell: function (r) { return r.q ? 'Q' : '–'; } }
+    ];
+
+    // A finale section drops the columns its rows cannot fill (the
+    // memberless-lag precedent): no Q markers anywhere → no
+    // Medaljematch column; no series anywhere → no Serie column.
+    function finaleColumnsFor(section) {
+        var any = { q: false, series: false };
+        (section.classes || []).forEach(function (c) {
+            (c.rows || []).forEach(function (r) {
+                if (r.q) { any.q = true; }
+                if ((r.series || []).length) { any.series = true; }
+            });
+        });
+        return FINALE_COLUMNS.filter(function (col) {
+            return any[col.key] !== false;
+        });
+    }
+
     function sectionTableSpec(section, columns) {
         var classes = (section.classes || []).filter(function (c) {
             return (c.rows || []).length;
@@ -241,15 +312,31 @@ var StandplassResultfileModal = (function () {
         });
     }
 
-    function renderDetailBody(detail) {
+    // The dead-end guard: a parsed file whose sections all came out
+    // empty still offers the source PDF — the same link the
+    // unparseable fallback shows — so "no rows" never means "no way
+    // to check". No comp (or no resultFileUrl), no link.
+    function pdfLinkHtml(comp) {
+        var url = comp && comp.resultFileUrl;
+        return url
+            ? '<p class="resultfile-fallback"><a href="' + esc(url)
+                + '" target="_blank" rel="noopener">Åpne resultat-PDF-en</a></p>'
+            : '';
+    }
+
+    function renderDetailBody(detail, comp) {
         var parts = ovelseSections(detail);
         if (!parts.sections.length) {
-            return '<p class="ranking-status-msg">Ingen øvelser funnet i resultatfilen.</p>';
+            return '<p class="ranking-status-msg">Ingen øvelser funnet i resultatfilen.</p>'
+                + pdfLinkHtml(comp);
         }
         var out = [];
+        var sawTable = false;
         parts.sections.forEach(function (s, i) {
             out.push('<p class="comp-modal-section-title">' + esc(s.navn) + '</p>');
-            var spec = sectionTableSpec(s, s.isLag ? lagColumnsFor(s) : PERSON_COLUMNS);
+            var columns = s.isFinale ? finaleColumnsFor(s)
+                : (s.isLag ? lagColumnsFor(s) : PERSON_COLUMNS);
+            var spec = sectionTableSpec(s, columns);
             if (!spec) {
                 // The known empty-øvelse families (datotid, plain-NO)
                 // parse class headers but attach no rows — say so
@@ -257,21 +344,18 @@ var StandplassResultfileModal = (function () {
                 out.push('<p class="ranking-status-msg">Ingen rader tolket i denne øvelsen.</p>');
                 return;
             }
+            sawTable = true;
             out.push('<div class="resultfile-table-wrap">'
                 + StandplassDataTable.renderTable('resultfile-' + i, spec,
                     { hidden: {}, runtimeHidden: [], widthTier: null })
                 + '</div>');
         });
-        return out.join('');
+        return out.join('') + (sawTable ? '' : pdfLinkHtml(comp));
     }
 
     function renderFallback(comp) {
-        var url = comp && comp.resultFileUrl;
         return '<p class="ranking-status-msg">Resultatfilen for dette stevnet kunne ikke tolkes automatisk.</p>'
-            + (url
-                ? '<p class="resultfile-fallback"><a href="' + esc(url)
-                    + '" target="_blank" rel="noopener">Åpne resultat-PDF-en</a></p>'
-                : '');
+            + pdfLinkHtml(comp);
     }
 
     // The open() body decision, pure: a quarantined or missing detail
@@ -282,7 +366,7 @@ var StandplassResultfileModal = (function () {
         if (!detail || detail.generator === 'quarantined') {
             return renderFallback(comp);
         }
-        return renderDetailBody(detail);
+        return renderDetailBody(detail, comp);
     }
 
     // The year bundle's URL: the host's configured base, or a
@@ -397,7 +481,8 @@ var StandplassResultfileModal = (function () {
         maxFeltLine: maxFeltLine,
         renderFallback: renderFallback,
         renderFor: renderFor,
-        renderDetailBody: renderDetailBody
+        renderDetailBody: renderDetailBody,
+        pdfLinkHtml: pdfLinkHtml
     };
 })();
 

@@ -138,8 +138,14 @@ def _iter_person_rows(detail):
 
 def attach_person_ids(detail, api_results):
     """Set personId on matched rows, in place. Lag members match on the
-    name alone (they carry no club), so an ambiguous name stays unmatched."""
+    name alone (they carry no club), so an ambiguous name stays
+    unmatched. megalink-premiering details flip every row's name on a
+    file-wide surname-first heuristic; the rare source row printed
+    given-first inside such a file ends up transposed, so an unmatched
+    two-token name retries with the order flipped and takes the
+    API-confirmed order as the row's name."""
     by_combined, by_name, club_words, club_tokens = _lookups(api_results)
+    flip_retry = detail.get('generator') == 'megalink-premiering'
     for row in _iter_person_rows(detail):
         person_id = _match(
             row.get('name'), row.get('club'),
@@ -147,6 +153,18 @@ def attach_person_ids(detail, api_results):
         )
         if person_id:
             row['personId'] = person_id
+            continue
+        if flip_retry:
+            tokens = (row.get('name') or '').split()
+            if len(tokens) == 2:
+                flipped = ' '.join(reversed(tokens))
+                person_id = _match(
+                    flipped, row.get('club'),
+                    by_combined, by_name, club_words, club_tokens,
+                )
+                if person_id:
+                    row['personId'] = person_id
+                    row['name'] = flipped
 
 
 def match_stats(detail):
