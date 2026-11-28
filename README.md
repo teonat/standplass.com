@@ -6,14 +6,14 @@ from skyting.no / the NSF API. MIT-licensed.
 [![Tests](https://github.com/teonat/standplass.com/actions/workflows/tests.yml/badge.svg)](https://github.com/teonat/standplass.com/actions/workflows/tests.yml)
 [![js coverage](https://shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fteonat%2Fstandplass.com%2Fbadges%2Fcoverage-js.json)](https://github.com/teonat/standplass.com/actions/workflows/tests.yml)
 [![python coverage](https://shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fteonat%2Fstandplass.com%2Fbadges%2Fcoverage-py.json)](https://github.com/teonat/standplass.com/actions/workflows/tests.yml)
+[![deploy](https://shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fteonat%2Fstandplass.com%2Fbadges%2Fdeploy.json)](https://standplass.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 [![Scrape felt results](https://github.com/teonat/standplass.com/actions/workflows/scrape-felt.yml/badge.svg)](https://github.com/teonat/standplass.com/actions/workflows/scrape-felt.yml)
 [![Scrape bane results](https://github.com/teonat/standplass.com/actions/workflows/scrape-bane.yml/badge.svg)](https://github.com/teonat/standplass.com/actions/workflows/scrape-bane.yml)
 [![Scrape norgesfelt results](https://github.com/teonat/standplass.com/actions/workflows/scrape-norgesfelt.yml/badge.svg)](https://github.com/teonat/standplass.com/actions/workflows/scrape-norgesfelt.yml)
 [![Parse result details](https://github.com/teonat/standplass.com/actions/workflows/parse-details.yml/badge.svg)](https://github.com/teonat/standplass.com/actions/workflows/parse-details.yml)
-[![deploy](https://shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fteonat%2Fstandplass.com%2Fbadges%2Fdeploy.json)](https://standplass.com)
-
 [![results data](https://shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fteonat%2Fstandplass.com%2Fbadges%2Fdata-fresh.json)](https://standplass.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ## What this is
 
