@@ -21,6 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      checks: write
     steps:
       # fetch-depth: 0 — the base-side step needs git merge-base, which
       # requires history (checkout's default depth-1 clone breaks it).
@@ -75,11 +76,28 @@ jobs:
         with:
           name: coverage-js
           path: ${{ runner.temp }}/head-js.json
+      - name: Label this check with the coverage
+        # cosmetic: rename our own check run so the PR checks flyout
+        # shows the number. Never fail the job over this.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PCT=$(jq '(.total.lines.pct*10|round)/10' "$RUNNER_TEMP/head-js.json")
+          ID=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs" \
+            --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-js\" and .status == \"in_progress\") | .id")
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
+              -f name="test-js — JS coverage $PCT%"
+          else
+            echo "own check run not found; leaving name unchanged"
+          fi
 
   test-python:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,6 +148,22 @@ jobs:
         with:
           name: coverage-py
           path: ${{ runner.temp }}/head-py.json
+      - name: Label this check with the coverage
+        # cosmetic: rename our own check run so the PR checks flyout
+        # shows the number. Never fail the job over this.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PCT=$(jq '(.totals.covered_lines/.totals.num_statements*1000|round)/10' "$RUNNER_TEMP/head-py.json")
+          ID=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs" \
+            --jq ".check_runs[] | select(.app.slug == \"github-actions\" and .name == \"test-python\" and .status == \"in_progress\") | .id")
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/check-runs/$ID" \
+              -f name="test-python — Python coverage $PCT%"
+          else
+            echo "own check run not found; leaving name unchanged"
+          fi
 
   publish-badges:
     # README endpoint badges (readme-badges design): publishes badge
