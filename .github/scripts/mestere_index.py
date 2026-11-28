@@ -69,7 +69,10 @@ def mestere_path(branch, year, root='.'):
 def _person_podium(rows, club_map=None):
     """Rank 1–3 rows → podium entries; medal field or pos 1/2/3.
     The club is canonicalized through the comp's API results when
-    the row carries a personId (PDF-printed club as fallback)."""
+    the row carries a personId (PDF-printed club as fallback). The
+    podium stores medal order regardless of the rows' own order —
+    finale medalists attach per person onto standings rows, which
+    read Gull/Bronse/Sølv by sum."""
     club_map = club_map or {}
     podium = []
     for r in rows:
@@ -93,6 +96,7 @@ def _person_podium(rows, club_map=None):
         if r.get('sum') is not None:
             entry['sum'] = r['sum']
         podium.append(entry)
+    podium.sort(key=lambda e: MEDALS.index(e['medal']))
     return podium
 
 

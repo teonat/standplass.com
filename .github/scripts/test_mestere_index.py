@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from detaljer_bundles import bundle_path, write_bundle_if_changed
-from mestere_index import build_mestere_index, mestere_path
+from mestere_index import _person_podium, build_mestere_index, mestere_path
 
 
 def comp(cid, **kw):
@@ -611,6 +611,25 @@ class Exclusions(MestereIndexBase):
     def test_mestere_path_shape(self):
         self.assertEqual(mestere_path('felt', 2025),
                          'public/data/felt/mestere-2025.json')
+
+
+class PersonPodiumOrder(unittest.TestCase):
+    """Podiums store medal order regardless of the rows' standings
+    order — finale medalists attach per person onto main-table
+    standings, so the raw row order can read Gull/Bronse/Sølv by sum
+    while every medal is correct per person."""
+
+    def test_rows_in_standings_order_come_out_medal_ordered(self):
+        rows = [
+            {'medal': 'Gull', 'name': 'Aas', 'pos': 4, 'sum': 567},
+            {'medal': 'Bronse', 'name': 'Hembre', 'pos': 2, 'sum': 555},
+            {'medal': 'Sølv', 'name': 'Jenssen', 'pos': 7, 'sum': 552},
+        ]
+        podium = _person_podium(rows)
+        self.assertEqual([p['medal'] for p in podium],
+                         ['Gull', 'Sølv', 'Bronse'])
+        self.assertEqual([p['name'] for p in podium],
+                         ['Aas', 'Jenssen', 'Hembre'])
 
 
 if __name__ == '__main__':
