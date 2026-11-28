@@ -20,6 +20,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # CORS for a reason that has nothing to do with the embed itself.
         if self.path.split('?', 1)[0].startswith('/data/'):
             self.send_header('Access-Control-Allow-Origin', '*')
+        # The dev server's whole job is serving the live working tree, but
+        # without Cache-Control a browser heuristically caches files by their
+        # age -- a days-old bundle JSON gets ~11h of freshness and keeps
+        # serving a stale copy across reloads while a re-parse regenerates it
+        # underneath. Force revalidation on everything.
+        self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
     def translate_path(self, path):
