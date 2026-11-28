@@ -148,8 +148,7 @@ def main(argv=None):
 
     label = 'JS' if args.mode == 'c8' else 'Python'
     note = JS_NOTE if args.mode == 'c8' else ''
-    section = render_section(f'{label} coverage', head, base, changed,
-                             note=note)
+    section = render_section(label, head, base, changed, note=note)
     for line in annotation_lines(head, base, changed):
         print(line)
 

@@ -80,7 +80,7 @@ class RenderSection(unittest.TestCase):
                                                  'branches': 61.0},
                           'public/js/new.js': {'lines': 81.2,
                                               'branches': 70.0}}}
-        out = render_section('JS coverage', head, base,
+        out = render_section('JS', head, base,
                              ['public/js/embed.js', 'public/js/new.js'])
         for token in ('main', 'this PR', 'Δ', '61.3', '62.1', '+0.8',
                       'public/js/embed.js', '72.1', '78.4', '+6.3',
@@ -90,14 +90,14 @@ class RenderSection(unittest.TestCase):
 
     def test_base_none_renders_totals_and_note(self):
         head = {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
-        out = render_section('JS coverage', head, None, [])
+        out = render_section('JS', head, None, [])
         self.assertIn('62.1', out)
         self.assertIn('delta starts on the next PR', out)
         self.assertNotIn('main', out)
 
     def test_note_appended_as_muted_line(self):
         head = {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
-        out = render_section('JS coverage', head, None, [],
+        out = render_section('JS', head, None, [],
                              note='untested modules count as 0%')
         self.assertIn('untested modules count as 0%', out)
 
