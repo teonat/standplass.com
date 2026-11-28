@@ -163,26 +163,44 @@ def parse_plain_no(text):
 
     Sections are 'Klasse <name>' lines (the øvelse name comes from
     the 'Program :' header) and 'Lagskyting klasse <name>' team
-    sections; the championship files also print 'Finaleskyting'/
-    'Finaleserie' sections whose rows match the row grammar but
-    only re-list main-table people, so parsing skips to the next
-    Klasse line. Rows are the 2021 comma-cell print or bare integer
-    series cells with a decorated tail, split by the series-to-sum
-    arithmetic. A row line whose region carries only the club is a
-    wrapped name — the name halves print on the lines around it and
-    are rejoined onto the row.
+    sections; multi-section files title each section with a prose
+    line, which opens a section of its own ('Hurtigpistol fin',
+    'FINFELT', 'MAGNUM 1'), a class of the current øvelse (the
+    'Navn Klubb Serie' print labels each class that way), or a
+    championship ('Kretsmesterskap <X>') routed into the shared
+    championship shape. The championship files also print
+    'Finaleskyting'/'Finaleserie' sections whose rows match the row
+    grammar but only re-list main-table people, so parsing skips to
+    the next Klasse line; a 'Finale <disc> Finaleserie' title with
+    the Klasse header on the next line routes the same way into
+    the finale overlay. Rows are the 2021 comma-cell print or bare
+    integer series cells with a decorated tail, split by the
+    series-to-sum arithmetic. A row line whose region carries only
+    the club is a wrapped name — the name halves print on the lines
+    around it and are rejoined onto the row.
     """
     detail = {'generator': 'plain-NO'}
     program = re.search(r'^Program\s*:\s*(.+)$', text, re.MULTILINE)
     program = program.group(1).strip() if program else 'Ukjent'
-    ovelse = {'navn': program, 'classes': []}
+    ovelser = [{'navn': program, 'classes': []}]
+    ovelse = ovelser[0]
+    by_navn = {program.casefold(): ovelse}
     lag_ovelser = []
+    champs = {'km': {'sections': [], 'lag': []},
+              'dm': {'sections': [], 'lag': []}}
     current = None
     lag = None
+    # championship context while a 'Kretsmesterskap …' section's
+    # Klasse tables flow: (scope, navn)
+    km_ctx = None
     skipping = False
     # a wordy line with no row grammar — the first half of a wrapped
     # name, consumed by the next row whose own region is club-only
     pending_wrap = None
+    # a line the parser already consumed by look-ahead — a wrapped
+    # name's post-half, or a class label that opened a titled
+    # section; the loop must not reinterpret it
+    skip_idx = None
     # NM silhuett finale state: 'Finaleskyting klasse Åpen' /
     # 'Finaleserie klasse Junior Sum' sections print the official NM
     # medals (owner ruling) — their rows are sum-only re-lists that
@@ -192,9 +210,13 @@ def parse_plain_no(text):
     # overlay (the viewer-fidelity ruling: a modal viewer sees the
     # finale machinery behind the medals). 'finale_entry' is the
     # overlay class entry the current section feeds; 'finale_medals'
-    # collects (class, name, club, medal) per medal row.
+    # collects (class, name, club, medal) per medal row. A two-line
+    # finale header ('Finale <disc> Finaleserie' above a Klasse line)
+    # parks its title in 'finale_pending' until that Klasse line
+    # opens the entry.
     finale_class = None
     finale_entry = None
+    finale_pending = None
     finale_medals = []
     finale_overlay = []
     lines = text.split('\n')
@@ -202,10 +224,14 @@ def parse_plain_no(text):
         line = raw.strip()
         if not line:
             continue
+        if idx == skip_idx:
+            skip_idx = None
+            continue
         finale_header = _PLAINNO_FINALE_KLASSE.match(line)
         if finale_header:
             skipping = True
             current = lag = None
+            km_ctx = None
             pending_wrap = None
             finale_class = _plainno_klasse_name(finale_header.group(2))
             finale_entry = {
@@ -215,13 +241,17 @@ def parse_plain_no(text):
             finale_overlay.append(finale_entry)
             continue
         if _PLAINNO_FINALE.match(line):
-            # a 'Finalerunde' or other finale line without a klasse —
-            # skip without setting a finale class context
+            # a finale line without a fused klasse — a two-line
+            # header holds its title for the Klasse line below,
+            # anything else skips without a finale class context
             skipping = True
             current = lag = None
-            finale_class = None
-            finale_entry = None
+            km_ctx = None
             pending_wrap = None
+            _j, nxt = _plainno_next(lines, idx)
+            finale_pending = line if (
+                nxt is not None and _PLAINNO_KLASSE.match(nxt)) else None
+            finale_class = finale_entry = None
             continue
         if skipping and not _PLAINNO_KLASSE.match(line):
             if finale_entry is not None:
@@ -236,17 +266,71 @@ def parse_plain_no(text):
         skipping = False
         finale_class = None
         finale_entry = None
+        title = _plainno_section_title(lines, idx)
+        if title is not None:
+            kind, first, second, skip = title
+            if kind == 'km':
+                km_ctx = (first, second)
+                current = None
+            elif kind == 'ovelse':
+                km_ctx = None
+                # a title that restates the current øvelse's name
+                # (case drift included) reuses it, the Program navn
+                # kept as printed in the header
+                ovelse = by_navn.get(first.casefold())
+                if ovelse is None:
+                    ovelse = {'navn': first, 'classes': []}
+                    by_navn[first.casefold()] = ovelse
+                    ovelser.append(ovelse)
+                if second is not None:
+                    # a bare class label follows the section's
+                    # column header — it opens the first class
+                    current = {'klasse': second, 'rows': []}
+                    ovelse['classes'].append(current)
+                    skip_idx = skip
+                else:
+                    current = None
+            else:  # 'klasse': the title labels a class of the øvelse
+                km_ctx = None
+                current = {'klasse': first, 'rows': []}
+                ovelse['classes'].append(current)
+            lag = None
+            finale_pending = None
+            pending_wrap = None
+            continue
         klasse = _PLAINNO_KLASSE.match(line)
         if klasse:
-            current = {'klasse': _plainno_klasse_name(klasse.group(1)),
-                       'rows': []}
-            ovelse['classes'].append(current)
+            if finale_pending is not None:
+                # the two-line finale header's table: this Klasse
+                # line opens the finale entry instead of a class
+                finale_class = _plainno_klasse_name(klasse.group(1))
+                finale_entry = {
+                    'klasse': finale_class,
+                    'rounds': [{'navn': finale_pending, 'rows': []}],
+                }
+                finale_overlay.append(finale_entry)
+                finale_pending = None
+                skipping = True
+                current = lag = None
+                km_ctx = None
+                pending_wrap = None
+                continue
+            klasse_name = _plainno_klasse_name(klasse.group(1))
+            if km_ctx is not None:
+                scope, navn = km_ctx
+                current = _champ_entry(champs[scope]['sections'], navn,
+                                       klasse_name, 'rows')
+            else:
+                current = {'klasse': klasse_name, 'rows': []}
+                ovelse['classes'].append(current)
             lag = None
             pending_wrap = None
             continue
         lag_header = _PLAINNO_LAG.match(line)
         if lag_header:
             current = None
+            km_ctx = None
+            finale_pending = None
             lag = {'klasse': _plainno_klasse_name(lag_header.group(1)),
                    'ovelse': None}
             pending_wrap = None
@@ -255,6 +339,8 @@ def parse_plain_no(text):
             # an anonymous table (a pokal re-list) starts here; its
             # rows must not land in the previous Klasse section
             current = lag = None
+            km_ctx = None
+            finale_pending = None
             pending_wrap = None
             continue
         if lag is not None:
@@ -276,19 +362,33 @@ def parse_plain_no(text):
                 nxt = lines[idx + 1].strip() if idx + 1 < len(lines) else ''
                 if _plainno_fragment(nxt):
                     row['name'] = f'{pending_wrap} {nxt}'
+                    skip_idx = idx + 1  # the post-half is consumed
                 else:
                     row['name'] = pending_wrap
             current['rows'].append(row)
             pending_wrap = None
         elif _plainno_fragment(line):
             pending_wrap = line
-    _stamp_plainno_finale_medals([ovelse] + lag_ovelser, finale_medals)
-    detail['ovelser'] = (
-        [ovelse] if ovelse['classes'] else []) + lag_ovelser
+    _stamp_plainno_finale_medals(ovelser + lag_ovelser, finale_medals)
+    # a class whose rows all failed the row grammar (a pokal re-list
+    # print) renders nothing — drop it with the same rule that
+    # drops øvelser without classes
+    live = []
+    for o in ovelser:
+        classes = [c for c in o['classes']
+                   if c.get('rows') or c.get('teams')]
+        if classes:
+            live.append({'navn': o['navn'], 'classes': classes})
+    detail['ovelser'] = live + lag_ovelser
     finale_overlay = [e for e in finale_overlay
                       if any(rd['rows'] for rd in e['rounds'])]
     if finale_overlay:
         detail['finale'] = finale_overlay
+    for key, champ in champs.items():
+        if champ['sections'] or champ['lag']:
+            detail[key] = {
+                k: v for k, v in champ.items() if v
+            }
     return detail
 
 
@@ -344,7 +444,8 @@ def _plainno_bare_columns(line):
 
 _PLAINNO_WRAP_JUNK = re.compile(
     r'^(Ny norsk rekord|Stevne|Stevneleder|Arrang\w*|Program|Klasse |'
-    r'Lagskyting |Final)', re.IGNORECASE)
+    r'Lagskyting |Final|Sted|Dato|Premiering|Max|Oppnåelig|Antall|'
+    r'Elektronikk|Stevnenummer)', re.IGNORECASE)
 
 
 def _plainno_fragment(line):
@@ -356,6 +457,150 @@ def _plainno_fragment(line):
     if any(ch.isdigit() for ch in line):
         return False
     return any(ch.isalpha() for ch in line)
+
+
+# multi-section files title each section with a prose line; these
+# never name a section
+_PLAINNO_TITLE_JUNK = re.compile(
+    r'^(Ny norsk rekord|Stevne|Stevneleder|Arrang\w*|Program|Klasse |'
+    r'Lagskyting |Final|Premiering|Sted|Dato|Elektronikk|'
+    r'Stevnenummer|Max|Oppnåelig|Antall)', re.IGNORECASE)
+_PLAINNO_CHAMP_TITLE = re.compile(
+    r'^(Kretsmesterskap|Distriktsmesterskap)\s+(.+?)\s*$', re.IGNORECASE)
+_PLAINNO_SLASH_CELL = re.compile(r'^\d+/\d+$')
+_PLAINNO_DECIMAL = re.compile(r'^\d+[.,]\d+$')
+_PLAINNO_COLHDR_WORDS = frozenset(
+    ('navn', 'klubb', 'øvelse', 'kl', 'nr', 'plass', 'plassering',
+     'resultat', 'serie', 'sum', 'premie', 'medalje'))
+
+
+def _plainno_column_header(line):
+    """True for a table's column-header line ('Navn Klubb Serie
+    1 2 3 4 5 6 Sum (*)', 'navn klubb resultat sum', 'Nr: Navn:
+    Klubb: Øvelse: Kl: 1.s 2.s …') — column words, series
+    enumerations and decorations only, never a title or a name
+    half."""
+    tokens = line.split()
+    if not tokens:
+        return False
+    for token in tokens:
+        word = token.rstrip(':').lower()
+        if not word:
+            continue
+        if (word in _PLAINNO_COLHDR_WORDS or word in ('(', ')', '*')
+                or word.isdigit()
+                or _PLAINNO_COLWORD.match(word)
+                or re.match(r'^\d+\.s$', word)):
+            continue
+        return False
+    return True
+
+
+def _plainno_status_words(tokens):
+    """True for a DNF/DNS/DSQ row printed without verifiable series —
+    bare ('… Ørland SS DNF'), spaced ('… Vadsø SSK D N S',
+    optionally with a trailing sum column of '0'), or leading
+    ('DNS … 0 0 0 0 0 0 DNS 0')."""
+    if not tokens:
+        return False
+    tail = tokens[:-1] if (len(tokens) >= 4 and tokens[-1] == '0') \
+        else list(tokens)
+    if tail[-1].upper() in ('DNF', 'DNS', 'DSQ'):
+        return True
+    if (len(tail) >= 3
+            and [t.upper() for t in tail[-3:]] in (
+                ['D', 'N', 'S'], ['D', 'N', 'F'])):
+        return True
+    return tokens[0].upper() in ('DNF', 'DNS', 'DSQ')
+
+
+def _plainno_next(lines, i):
+    """(index, line) of the next non-blank line after i, or
+    (None, None) at the end of the text."""
+    for j in range(i + 1, len(lines)):
+        if lines[j].strip():
+            return j, lines[j].strip()
+    return None, None
+
+
+def _plainno_section_title(lines, i):
+    """Classify the line at lines[i] as a section title: the wordy
+    line that names a table the next non-blank line opens ('Klasse'
+    header or a column-header print).
+
+    Returns ('km', scope, navn, None) for championship titles
+    ('Kretsmesterskap <X>'), ('ovelse', navn, klasse, skip_idx) for
+    a section of its own (klasse/skip_idx set when a bare class
+    label follows the column header), ('klasse', navn, None, None)
+    when the title itself labels a class of the current øvelse (the
+    'Navn Klubb Serie' print names each class that way), or None.
+
+    Rows never qualify — a section's last row also sits right before
+    the next section's header, so series, slash cells, decimals,
+    status tails, page footers and anything the row grammars parse
+    are rejected outright; a wrapped name's post-half is excluded
+    by the caller's skip marking (its row consumed it)."""
+    line = lines[i].strip()
+    if not line or _PLAINNO_TITLE_JUNK.match(line):
+        return None
+    if _plainno_column_header(line):
+        return None
+    tokens = line.split()
+    if (',' in line or '-' in tokens
+            or any(_PLAINNO_SLASH_CELL.match(t) for t in tokens)
+            or any(_PLAINNO_DECIMAL.match(t) for t in tokens)):
+        return None
+    if sum(1 for t in tokens if t.isdigit()) >= 2:
+        return None
+    if _plainno_status_words(tokens):
+        return None
+    if all(_PLAINNO_FINALE_SO.match(t) or t.isdigit() for t in tokens):
+        return None
+    if re.search(r'\bSide \d+ av \d+$', line):
+        return None
+    if (_parse_plain_no_row(line) is not None
+            or _plainno_status_line(line) is not None
+            or _parse_plainno_finale_row(line) is not None):
+        return None
+    j, nxt = _plainno_next(lines, i)
+    if nxt is None:
+        return None
+    klasse_line = _PLAINNO_KLASSE.match(nxt)
+    column_header = _plainno_column_header(nxt)
+    label = None
+    label_idx = None
+    if not klasse_line and not column_header:
+        # a bare class label may sit between the title and its
+        # column header ('25m finpistol' / 'B' / 'Navn Klubb …') —
+        # the label is the section's first class
+        if not _plainno_fragment(nxt):
+            return None
+        k, after = _plainno_next(lines, j)
+        if after is None or not _plainno_column_header(after):
+            return None
+        label = _plainno_klasse_name(nxt)
+        label_idx = j
+        j, nxt = k, after
+        column_header = True
+    navn = line.rstrip(':').strip()
+    champ = _PLAINNO_CHAMP_TITLE.match(navn)
+    if champ:
+        scope = 'km' if champ.group(1)[0].lower() == 'k' else 'dm'
+        rest = re.sub(r'^i\s+', '', champ.group(2), flags=re.IGNORECASE)
+        return ('km', scope, f'{scope.upper()}: {rest}', None)
+    if klasse_line:
+        return ('ovelse', navn, label, label_idx)
+    # nxt is a column header: what prints after it decides whether
+    # the title names a section of its own or a class of the
+    # current øvelse
+    k, after = _plainno_next(lines, j)
+    if label is not None:
+        return ('ovelse', navn, label, label_idx)
+    if after is not None and _plainno_fragment(after):
+        return ('ovelse', navn, _plainno_klasse_name(after), k)
+    if after is not None and _PLAINNO_KLASSE.match(after):
+        return ('ovelse', navn, None, None)
+    return ('klasse', navn, None, None)
 
 
 def _plainno_surname_first(token):
@@ -575,13 +820,24 @@ def _plainno_tail(tail):
 def _plainno_status_line(line):
     """A pos-less 'NAME CLUB DNF/DNS' line — the 2024–25 prints
     close their class tables with them ('VIK Bjørn Harald Ørland
-    Sportsskyttere DNS'). The region must be words only: the felt
-    slash-cell prints also end rows with DNF, but their region
-    carries the whole series and is not a name/club pair."""
+    Sportsskyttere DNS'), and the felt prints space the word out
+    ('… Vadsø SSK D N S', with a trailing sum column of '0'). The
+    region must be words only: the felt slash-cell prints also end
+    rows with DNF, but their region carries the whole series and
+    is not a name/club pair."""
     tokens = line.split()
     if len(tokens) < 2 or tokens[0].isdigit():
         return None
+    if tokens[-1] == '0' and _plainno_status_words(tokens):
+        # '… D N S 0' — the trailing sum column is not part of
+        # the region
+        tokens = tokens[:-1]
     status = _status_token(tokens[-1])
+    if status is None and len(tokens) >= 3:
+        spaced = [t.upper() for t in tokens[-3:]]
+        if spaced in (['D', 'N', 'S'], ['D', 'N', 'F']):
+            status = 'DNS' if spaced[-1] == 'S' else 'DNF'
+            tokens = tokens[:-3] + [status]
     if status is None:
         return None
     if any(ch.isdigit() for tok in tokens[:-1] for ch in tok):
@@ -602,18 +858,19 @@ def _parse_plainno_finale_row(line):
 
     The finale sections ('Finaleskyting klasse Åpen' / 'Finaleserie
     klasse Junior Sum') print the official NM medals (owner ruling):
-    '<pos> <name> <club> <series…> <sum> [<so>] [<medal>]'. Names are
-    given-first in 2023/2024, surname-first in 2025 (flipped per the
-    megalink rule). The '(so)' marker prints standalone in 2024 ('20
-    (so) Gull'), fused into a series digit in 2023 ('3(so)', which
-    counts toward the sum), and on its own line in 2025 — extraction
-    splits the pos and the marker off, and the row's own digits then
-    cannot sum to the printed total; those rows keep their sum but
-    omit the series (a series that cannot verify is not shown
-    incomplete — the arithmetic-guard house rule, never a guess). The
-    Finpistol prints space the series as '3 - 2 - 2' dashes. Orphan
-    lines ('2', '(so)') and column headers ('1 2 3 4 5 6 7 8 9 10
-    Sum') parse as non-rows.
+    '<pos> <name> <club> <series…> <sum> [<so>] [<medal>]', and close
+    with finale participants who did not start ('<pos> <name> <club>
+    DNS'). Names are given-first in 2023/2024, surname-first in 2025
+    (flipped per the megalink rule). The '(so)' marker prints
+    standalone in 2024 ('20 (so) Gull'), fused into a series digit
+    in 2023 ('3(so)', which counts toward the sum), and on its own
+    line in 2025 — extraction splits the pos and the marker off, and
+    the row's own digits then cannot sum to the printed total; those
+    rows keep their sum but omit the series (a series that cannot
+    verify is not shown incomplete — the arithmetic-guard house
+    rule, never a guess). The Finpistol prints space the series as
+    '3 - 2 - 2' dashes. Orphan lines ('2', '(so)') and column headers
+    ('1 2 3 4 5 6 7 8 9 10 Sum') parse as non-rows.
     """
     tokens = line.split()
     if len(tokens) < 4 or not tokens[0].isdigit():
@@ -622,6 +879,18 @@ def _parse_plainno_finale_row(line):
     if tokens[-1] in _MEDALS:
         medal = tokens[-1]
         tokens = tokens[:-1]
+    status = _status_token(tokens[-1]) if len(tokens) > 2 else None
+    if status is not None:
+        # a finale participant who did not start — the overlay keeps
+        # the person, without series or sum
+        name, club = _split_name_club(tokens[1:-1])
+        if not name:
+            return None
+        row = {'name': _flip_surname_first(name)}
+        if club:
+            row['club'] = club
+        row['status'] = status
+        return row
     while tokens and _PLAINNO_FINALE_SO.match(tokens[-1]):
         tokens = tokens[:-1]  # a standalone '(so)' after the sum (2024)
     if len(tokens) < 3 or not tokens[-1].isdigit():

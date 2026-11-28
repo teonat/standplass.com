@@ -1971,6 +1971,245 @@ class ParsePlainNoStatusRows(unittest.TestCase):
                          ['Ann-Elin Bjørnsen'])
 
 
+class ParsePlainNoSectionTitles(unittest.TestCase):
+    """Multi-section files print each section under a prose title;
+    the sections become their own øvelser (and 'Kretsmesterskap'
+    sections route into the shared championship shape) instead of
+    all appending to the first Program øvelse — the shape that
+    doubled every multi-discipline shooter in one øvelse."""
+
+    def test_sections_split_into_own_ovelser_and_km(self):
+        text = (
+            'Resultatliste\n'
+            'Stevne : Åpent stevne m/Kretsmesterskap\n'
+            'Program : Hurtigpistol fin og grov\n'
+            'Hurtigpistol fin\n'
+            'Klasse A 1 2 3 4 5 6 (*) Sum Premie\n'
+            '1 Roar Haugan Støren SSK 96 98 99 98 97 95 13x 583\n'
+            'Hurtigpistol grov\n'
+            'Klasse A 1 2 3 4 5 6 (*) Sum Premie\n'
+            '1 Roar Haugan Støren SSK 93 93 87 91 90 85 7x 539\n'
+            'Kretsmesterskap Hurtigpistol fin\n'
+            'Klasse Menn 1 2 3 4 5 6 (*) Sum Premie\n'
+            '1 Roar Haugan Støren SSK 96 98 99 98 97 95 13x 583 Gull\n'
+            'Klasse V55 1 2 3 4 5 6 (*) Sum Premie\n'
+            '1 Arild Inge Wollan Støren SSK 97 98 95 92 91 86 '
+            '8x 559 Gull\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Hurtigpistol fin', 'Hurtigpistol grov'])
+        for navn in ('Hurtigpistol fin', 'Hurtigpistol grov'):
+            rows = find_class(detail, navn, 'A')['rows']
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['name'], 'Roar Haugan')
+        sections = detail['km']['sections']
+        self.assertEqual([(s['navn'], s['klasse']) for s in sections],
+                         [('KM: Hurtigpistol fin', 'Menn'),
+                          ('KM: Hurtigpistol fin', 'V55')])
+        roar = sections[0]['rows'][0]
+        self.assertEqual((roar['name'], roar['medal'], roar['sum']),
+                         ('Roar Haugan', 'Gull', 583))
+        arild = sections[1]['rows'][0]
+        self.assertEqual(arild['name'], 'Arild Inge Wollan')
+        self.assertEqual(arild['medal'], 'Gull')
+
+    def test_class_labels_before_column_headers_open_classes(self):
+        # the 'Navn Klubb Serie' print names each class as a bare
+        # label line above the column header — the Program øvelse
+        # keeps the rows, one class per label
+        text = (
+            'Program : 25m pistol\n'
+            'A\n'
+            'Navn Klubb Serie 1 2 3 4 5 6 Sum (*)\n'
+            '1 Bjørn Martin Bruun Trondheim Sportsskyttere '
+            '99 95 92 95 95 97 573 18\n'
+            'B\n'
+            'Navn Klubb Serie 1 2 3 4 5 6 Sum (*)\n'
+            '1 Roar Hembre Trondheim Sportsskyttere '
+            '94 94 95 96 92 88 559 14\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['25m pistol'])
+        classes = detail['ovelser'][0]['classes']
+        self.assertEqual([(c['klasse'], len(c['rows'])) for c in classes],
+                         [('A', 1), ('B', 1)])
+
+    def test_label_between_title_and_column_header(self):
+        # '25m finpistol' / 'B' / 'Navn Klubb …' — a bare class
+        # label may also sit between the title and the column
+        # header; the discipline must not collapse into the Program
+        # øvelse, which re-listed every two-discipline shooter
+        text = (
+            'Program : 25m VM\n'
+            'Pistol\n'
+            '25m finpistol\n'
+            'B\n'
+            'Navn Klubb Serie 1 2 3 4 5 6 Sum (*)\n'
+            '1 Roar Haugan Støren Sportsskytterklubb '
+            '88 93 95 92 99 98 565 12\n'
+            '25m grovpistol\n'
+            'B\n'
+            'Navn Klubb Serie 1 2 3 4 5 6 Sum (*)\n'
+            '1 Roar Haugan Støren Sportsskytterklubb '
+            '94 86 88 89 97 93 547 10\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['25m finpistol', '25m grovpistol'])
+        fin = find_class(detail, '25m finpistol', 'B')['rows']
+        grov = find_class(detail, '25m grovpistol', 'B')['rows']
+        self.assertEqual(fin[0]['sum'], 565)
+        self.assertEqual(grov[0]['sum'], 547)
+
+    def test_ovelse_title_with_class_label_after_column_header(self):
+        # a titled section whose column header is followed by a bare
+        # class label: the title opens the øvelse, the label its class
+        text = (
+            'Program : Silhuettpistol\n'
+            'Resultatliste 25m silhuettpistol\n'
+            'Navn Klubb Serie 1 2 3 4 5 6 Sum (*)\n'
+            'Åpen\n'
+            '1 Kai Inge Johansen Støren Sportsskytterklubb '
+            '78 77 85 84 66 64 454 4\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Resultatliste 25m silhuettpistol'])
+        rows = find_class(detail, 'Resultatliste 25m silhuettpistol',
+                          'Åpen')['rows']
+        self.assertEqual(rows[0]['name'], 'Kai Inge Johansen')
+        self.assertEqual(rows[0]['sum'], 454)
+
+    def test_klasse_line_after_column_header_keeps_title_ovelse(self):
+        text = (
+            'Program : Pistolstevne\n'
+            'Standardpistol\n'
+            'Navn: Klubb: 1 2 3 4 5 6 Sum ( * ) Premie\n'
+            'Klasse A\n'
+            '1 Solvang, Roger Mosjøen PK 81 82 86 71 81 70 471\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Standardpistol'])
+        rows = find_class(detail, 'Standardpistol', 'A')['rows']
+        # the mixed-case 'Surname, Given' print stays as parsed —
+        # only the all-caps form flips (the megalink rule)
+        self.assertEqual(rows[0]['name'], 'Solvang, Roger')
+        self.assertEqual(rows[0]['club'], 'Mosjøen PK')
+        self.assertEqual(rows[0]['sum'], 471)
+
+    def test_sammenlagt_rows_never_land_in_the_program_ovelse(self):
+        # the multi-sum sammenlagst print's rows match no row
+        # grammar — its section must not leak them into the øvelse
+        # the table follows
+        text = (
+            'Program : Felt fin og grov\n'
+            'Klasse A 1 2 3 4 5 6 (*) Sum\n'
+            '1 Ola Nordmann Oslo PK 50 50 50 50 50 50 5x 300\n'
+            'Jarnskjegges pris - sammenlagt\n'
+            'Felt VM Sammenlagt\n'
+            'Navn Klubb (*) Sum (*) Sum (*) Sum\n'
+            'Klasse Menn\n'
+            '1 Morten Antonsen Ørland SS 38 104 9 554 47 658\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Felt fin og grov'])
+        rows = find_class(detail, 'Felt fin og grov', 'A')['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['name'], 'Ola Nordmann')
+
+    def test_wrapped_name_half_never_becomes_ovelse(self):
+        # the post-half of a wrapped name sits right before the next
+        # section's Klasse line once its row has consumed it — it
+        # must not open an øvelse of its own
+        text = (
+            'Program : Finpistol\n'
+            'Klasse K 1 2 3 4 5 6 (*) Sum\n'
+            'Hannah Elisabeth Tombre\n'
+            '3 Tromsø PK 62 67 38 74 73 52 1x 366 Bronse\n'
+            'Christensen\n'
+            'Klasse Ungdom 1 2 3 4 5 6 (*) Sum Premie\n'
+            '1 Johan Andre Rånås Jakobsen Mysen PL '
+            '85 91 79 85 78 84 4x 502\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Finpistol'])
+        row = find_row(detail, 'Finpistol', 'K',
+                       'Hannah Elisabeth Tombre Christensen')
+        self.assertEqual(row['club'], 'Tromsø PK')
+        self.assertEqual(row['medal'], 'Bronse')
+        self.assertEqual(
+            len(find_class(detail, 'Finpistol', 'Ungdom')['rows']), 1)
+
+    def test_two_line_finale_header_routes_to_overlay(self):
+        # 'Finale <disc> Finaleserie' titles its table on one line
+        # and the Klasse header follows on the next — the finale
+        # rows re-list qualification people and must land in the
+        # finale overlay, not double the øvelse's class
+        text = (
+            'Program : Silhuettpistol\n'
+            'Klasse Åpen 1 2 3 4 5 6 7 8 Sum\n'
+            '1 Lasse Hovd Bærum Pk 2 4 3 1 3 1 3 3 20\n'
+            'Finale Silhuettpistol Finaleserie\n'
+            'Klasse Åpen Klubb 1 2 3 4 5 6 7 8 Sum\n'
+            '1 Lasse Hovd Bærum Pk 3 1 2 3 2 0 3 2 16 Gull\n'
+            '5 Håvard Ellefsen Trondheim SS DNS\n'
+        )
+        detail = parse_plain_no(text)
+        rows = find_class(detail, 'Silhuettpistol', 'Åpen')['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['sum'], 20)
+        overlay = detail['finale'][0]
+        self.assertEqual(overlay['klasse'], 'Åpen')
+        self.assertEqual(overlay['rounds'][0]['navn'],
+                         'Finale Silhuettpistol Finaleserie')
+        frow = overlay['rounds'][0]['rows'][0]
+        self.assertEqual(frow['sum'], 16)
+        self.assertEqual(frow['medal'], 'Gull')
+        # a finale participant who did not start stays in the overlay
+        dns = overlay['rounds'][0]['rows'][1]
+        self.assertEqual(dns['name'], 'Håvard Ellefsen')
+        self.assertEqual(dns['club'], 'Trondheim SS')
+        self.assertEqual(dns['status'], 'DNS')
+        # the finale's printed medal is the official one — it
+        # stamps onto the qualification row (the Task 7b pattern)
+        self.assertEqual(rows[0]['medal'], 'Gull')
+
+    def test_junk_lines_and_status_rows_never_become_ovelser(self):
+        text = (
+            'Program : Hurtigpistol fin og grov\n'
+            'Premiering / Premiegrunnlag C\n'
+            'Klasse A 1 2 3 4 5 6 (*) Sum\n'
+            '1 Ola Nordmann Oslo PK 90 90 90 90 90 90 0x 540\n'
+            'Bengt Erik Erlandsen Ørland SS DNF\n'
+            'Klasse D 1 2 3 4 5 6 (*) Sum\n'
+            '1 Finn Nordmann Vadsø SSK 70 70 70 70 70 70 0x 420\n'
+            'Eystein Jahnsen Vadsø SSK D N S\n'
+            'Hurtig Finpistol 13. juli 2024 NM Pistol Bane '
+            '50m/25m 2024 Side 2 av 5\n'
+            'Klasse B 1 2 3 4 5 6 (*) Sum\n'
+            '1 Kari Nordmann Oslo PK 80 80 80 80 80 80 0x 480\n'
+        )
+        detail = parse_plain_no(text)
+        self.assertEqual([o['navn'] for o in detail['ovelser']],
+                         ['Hurtigpistol fin og grov'])
+        self.assertEqual(
+            len(find_class(detail, 'Hurtigpistol fin og grov',
+                           'A')['rows']), 2)
+        d_rows = find_class(detail, 'Hurtigpistol fin og grov',
+                            'D')['rows']
+        self.assertEqual(len(d_rows), 2)
+        self.assertEqual(d_rows[1]['name'], 'Eystein Jahnsen')
+        self.assertEqual(d_rows[1]['status'], 'DNS')
+        self.assertEqual(
+            len(find_class(detail, 'Hurtigpistol fin og grov',
+                           'B')['rows']), 1)
+
+
 class ParseDatotid(unittest.TestCase):
     STEVNE = '7F 25m hurtigpistol fin'
 
