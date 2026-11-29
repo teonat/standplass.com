@@ -164,6 +164,7 @@ var StandplassEmbed = (function () {
             || hostname === 'standplass.com'
             || hostname === 'localhost'
             || hostname === '::1'
+            || hostname === '[::1]'
             || /\.localhost$/.test(hostname)
             || /^127\./.test(hostname)) {
             return null;

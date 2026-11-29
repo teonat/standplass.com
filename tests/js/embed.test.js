@@ -71,6 +71,8 @@ assert.strictEqual(StandplassEmbed.countPath('app.localhost', 'felt'), null, '*.
 assert.strictEqual(StandplassEmbed.countPath('127.0.0.1', 'felt'), null, 'IPv4 loopback');
 assert.strictEqual(StandplassEmbed.countPath('127.42.0.9', 'felt'), null, 'the whole 127.* range is loopback');
 assert.strictEqual(StandplassEmbed.countPath('::1', 'felt'), null, 'IPv6 loopback');
+assert.strictEqual(StandplassEmbed.countPath('[::1]', 'felt'), null,
+    'IPv6 loopback in its URL-serialized bracketed form -- what location.hostname actually reports');
 
 // --- footerMarkup: the attribution link every embed appends -----------
 // Known views deep-link to that view's standplass.com page. Anything
