@@ -619,15 +619,11 @@ def main(argv=None, data_root=None, file_path=None):
         if merged != existing:
             save_aliases(path, merged)
         if new_keys:
-            names = []
-            for key in new_keys:
-                name = _display_name(merged['aliases'][key],
-                                     census['registry'])
-                if name not in names:
-                    names.append(name)
-            print('COMMIT: chore(data): person aliases: %d new merge%s (%s)'
-                  % (len(new_keys), '' if len(new_keys) == 1 else 's',
-                     ', '.join(names)))
+            # Counts only — person names never appear in commit
+            # messages (owner ruling 2026-11-29); the IDs live in the
+            # committed file itself.
+            print('COMMIT: chore(data): person aliases: %d new merge%s'
+                  % (len(new_keys), '' if len(new_keys) == 1 else 's'))
         else:
             print('no new tier-1 merges')
 

@@ -440,7 +440,9 @@ class CliTest(unittest.TestCase):
                           'rejected': []})
         self.assertIn('COMMIT: chore(data): person aliases: '
                       '1 new merge', out)
-        self.assertIn('Ola Nordmann', out)
+        # Person names never appear in commit messages (owner ruling
+        # 2026-11-29) — the audit trail carries counts only.
+        self.assertNotIn('Ola Nordmann', out)
 
     def test_write_is_idempotent(self):
         self.run_main(['--write'])

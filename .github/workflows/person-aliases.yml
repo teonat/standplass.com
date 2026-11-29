@@ -47,11 +47,11 @@ jobs:
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
-            # The census prints a ready commit line — use it verbatim
-            # so the message carries the who (names) for the git log.
-            # A closure-only rewrite (a hand-edited chain getting
-            # transitively closed) changes the file without a COMMIT
-            # line, so fall back to a plain message.
+            # The census prints a ready commit line — counts only, no
+            # person names (owner ruling 2026-11-29). A closure-only
+            # rewrite (a hand-edited chain getting transitively
+            # closed) changes the file without a COMMIT line, so fall
+            # back to a plain message.
             msg="$(grep '^COMMIT: ' census-output.txt | head -1 | sed 's/^COMMIT: //')"
             git commit -m "${msg:-chore(data): person aliases}"
             git push
