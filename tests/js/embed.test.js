@@ -90,4 +90,33 @@ assert.strictEqual(StandplassEmbed.footerMarkup(),
     '<a class="sp-embed-footer" href="https://standplass.com" target="_blank" rel="noopener">Powered by standplass.com</a>',
     'an absent view attribute also links to the homepage');
 
+// --- Wiring pins (source-scan) -----------------------------------------
+// The DOM half of both features can't run under Node (no custom
+// element, no location), so -- same precedent as the DEPENDENCY_PATHS
+// pins above -- the wiring is pinned by its source text: the beacon
+// is a fire-and-forget Image() to GoatCounter's count endpoint with
+// referrerPolicy 'origin' (the referrer column stays hostname-only,
+// matching the hostname-only path), and appendFooter carries the same
+// own-domain skip countPath's skip list uses. appendFooter must be
+// called from all three mount points (unknown-view, normal,
+// load-failure) so the footer is present in every state.
+assert.ok(embedSource.indexOf('countPath(window.location.hostname, view)') !== -1,
+    'the beacon path comes from the tested countPath helper');
+assert.ok(embedSource.indexOf('referrerPolicy = \'origin\'') !== -1,
+    'the beacon sends its referrer origin-only');
+assert.ok(embedSource.indexOf('https://standplass.goatcounter.com/count') !== -1,
+    'the beacon targets the GoatCounter count endpoint');
+assert.ok(embedSource.indexOf('new Image()') !== -1,
+    'the beacon is an Image() fire-and-forget request');
+var appendFooterIdx = embedSource.indexOf('function appendFooter');
+assert.ok(appendFooterIdx !== -1, 'appendFooter exists (footer wiring)');
+assert.ok(embedSource.indexOf('window.location.hostname === \'standplass.com\'', appendFooterIdx) !== -1,
+    'appendFooter never renders the footer on the site\'s own domain');
+assert.strictEqual((embedSource.match(/appendFooter\(/g) || []).length, 4,
+    'appendFooter: one definition + three call sites (unknown-view, normal, load-failure)');
+var unknownViewIdx = embedSource.indexOf('Ukjent visning for &lt;standplass-results&gt;');
+assert.ok(unknownViewIdx !== -1, 'the unknown-view error path exists');
+assert.ok(embedSource.indexOf('attachStyles(shadow, true)', unknownViewIdx) !== -1,
+    'the unknown-view path attaches the stylesheets so the error-state footer is styled too');
+
 console.log('embed.test.js: all assertions passed');

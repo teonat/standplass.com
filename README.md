@@ -54,6 +54,13 @@ The "Opprett innebygging" button on the felt, bane and terminliste pages
 generates this snippet, carrying over your current `klubb`, `club` and
 `mode` settings — other filters are not carried.
 
+Every embed also does two things on its own, neither configurable: it
+reports the hosting page's hostname and the view shown — nothing else —
+to standplass.com's privacy-friendly analytics, and it displays a small
+"Powered by standplass.com" link under the results. There is no
+registration, account or approval step; embedding the element is the
+whole agreement.
+
 The remaining pages (klubb, nasjonalt, norgesfelt, klubbstatistikk,
 mesterskap) are standalone-only for now; making them embeddable is
 planned.

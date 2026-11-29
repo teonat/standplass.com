@@ -33,6 +33,10 @@
      duplikat-id.html, where the duplicate-namespace warning is the
      point of the case.
   5. Resize to ~390px: the embed handles its own responsive layout.
+  6. The "Powered by standplass.com" footer shows at the bottom of
+     every embed — compact and unknown-view states included — and NO
+     request to standplass.goatcounter.com fires from this rig:
+     countPath skips localhost, so the beacon's absence is the check.
 
   Point every case page at another deployment with ?origin=...
   (default: the local dev server on :8800, which must be running —
@@ -72,7 +76,11 @@
     forventede duplikat-advarselen i konsollen er selve poenget.<br>
     <a href="mode.html">mode</a> — eksplisitt
     <code>mode="dark"</code>/<code>mode="light"</code> per forekomst,
-    uavhengig av sidens fargevalg.
+    uavhengig av sidens fargevalg.<br>
+    <a href="unknown.html">ukjent visning</a> — ugyldig og manglende
+    <code>view</code>: feilmeldingen vises med
+    "Powered by standplass.com"-footeren intakt (footeren finnes i
+    alle tilstander), og ingen usage-beacon fyres.
 </p>
 </body>
 </html>

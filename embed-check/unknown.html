@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Embed-sjekk — ukjent visning</title>
+<!-- Error states: an invalid view attribute and a missing one must each
+     render the unknown-view message AND the attribution footer (the
+     footer is present in every embed state — that is most of its point),
+     and must NOT fire the usage beacon: the beacon code sits below the
+     unknown-view early return in connectedCallback, so a broken element
+     is never counted as usage. Verify in the network tab that no request
+     to standplass.goatcounter.com fires from this page. -->
+<link rel="stylesheet" href="rig.css">
+</head>
+<body>
+<nav class="rig-nav">
+    <a href="./">Alle tilfeller</a>
+    <a href="felt.html">felt</a>
+    <a href="bane.html">bane</a>
+    <a href="terminliste.html">terminliste</a>
+    <a href="klubb.html">klubb</a>
+    <a href="compact.html">compact</a>
+    <a href="duplicate.html">duplikat-id</a>
+    <a href="mode.html">mode</a>
+    <a href="unknown.html" aria-current="page">ukjent visning</a>
+</nav>
+<h1>Din Skytterklubb</h1>
+<p class="embed-note">
+    Simulert klubbside for embed-QA. Denne siden laster inn
+    <code>&lt;standplass-results&gt;</code> fra
+    <span id="embed-origin">(laster…)</span>.
+</p>
+<p id="embed-status" class="embed-note"></p>
+
+<h2>Ukjent visning</h2>
+<standplass-results view="ikke-en-visning"></standplass-results>
+
+<h2>Manglende visning</h2>
+<standplass-results></standplass-results>
+
+<script src="rig.js"></script>
+</body>
+</html>
