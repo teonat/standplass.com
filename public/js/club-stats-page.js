@@ -1784,13 +1784,13 @@ var StandplassClubStats = (function () {
             }).map(function (e) { return e.index; });
             var goldRows = StandplassMestereData.goldRowsByClub(goldIndexes);
             var mesterskapHtml = goldRows.length
-                ? toplistCard('toplist-mesterskap', 'Flest mesterskapsgull',
-                    goldRows, 'total', 'Gull', 'Flest mesterskapsgull per klubb',
+                ? toplistCard('toplist-mesterskap', 'Flest mesterskapsgull (individuelt + lag)',
+                    goldRows, 'total', 'Gull', 'Flest mesterskapsgull, individuelt + lag, per klubb',
                     [{ key: 'km', label: 'km' }, { key: 'dm', label: 'dm' },
                      { key: 'nm', label: 'nm' }])
                 : '<section class="ranking-card club-stats-section">'
                     + '<div class="ranking-card-header">'
-                    + '<h2 class="ranking-card-title">Flest mesterskapsgull</h2>'
+                    + '<h2 class="ranking-card-title">Flest mesterskapsgull (individuelt + lag)</h2>'
                     + '</div>'
                     + '<p class="ranking-status-msg">Ingen mesterskapsgull i '
                     + activeYear + ' for ' + activeProgram + '.</p>'
