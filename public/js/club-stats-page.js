@@ -4,7 +4,7 @@
 // metrics, and a drilldown view with in-depth stats per club. Uses the same
 // data/felt + data/bane JSON the felt/bane results views already use.
 //
-// Pure stats functions (computeClubStats, rankClubs, computeYearOverYear,
+// Pure stats functions (computeClubStats, rankClubs,
 // renderLineChart) are exported for node:assert testing. init() handles DOM
 // wiring and is manual-QA'd per project convention.
 var StandplassClubStats = (function () {
@@ -247,28 +247,6 @@ var StandplassClubStats = (function () {
                 if (diff !== 0) { return diff; }
                 return a.club.localeCompare(b.club, 'no');
             });
-    }
-
-    // Per-club delta in unique shooters between two years.
-    // Returns array of { club, current, previous, delta, isNew }.
-    // isNew = true when the club had 0 shooters in the previous year.
-    // Clubs only in previous year (gone) are included with current=0.
-    function computeYearOverYear(currentStats, previousStats) {
-        var allClubs = {};
-        Object.keys(currentStats || {}).forEach(function (k) { allClubs[k] = true; });
-        Object.keys(previousStats || {}).forEach(function (k) { allClubs[k] = true; });
-
-        return Object.keys(allClubs).map(function (club) {
-            var cur = (currentStats && currentStats[club]) ? currentStats[club].uniqueShooters : 0;
-            var prev = (previousStats && previousStats[club]) ? previousStats[club].uniqueShooters : 0;
-            return {
-                club: club,
-                current: cur,
-                previous: prev,
-                delta: cur - prev,
-                isNew: prev === 0 && cur > 0
-            };
-        });
     }
 
     // competitionId → normalized organizer name for one year/program —
@@ -2395,7 +2373,6 @@ var StandplassClubStats = (function () {
         esc: esc,
         computeClubStats: computeClubStats,
         rankClubs: rankClubs,
-        computeYearOverYear: computeYearOverYear,
         buildCompOrganizerIndex: buildCompOrganizerIndex,
         ALWAYS_OPEN_DISCIPLINES: ALWAYS_OPEN_DISCIPLINES,
         effectiveClass: effectiveClass,
