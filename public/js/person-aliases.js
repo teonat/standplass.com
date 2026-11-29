@@ -12,7 +12,9 @@
 //
 // buildResolver(fileData) is pure (no DOM, no fetching — node-testable):
 // resolve(pid) -> {canonical, ids} where `ids` is the person's full ID
-// set (canonical first among its sorted members). `rejected` pairs are
+// set (canonical first among its sorted members), and canonicalOf(pid)
+// is the bulk path — one lookup, no ID-set building (club-stats
+// canonicalizes ~225k rows through it). `rejected` pairs are
 // generator-side review state and are ignored here.
 //
 // load(fetchImpl, baseUrl) fetches {baseUrl}/data/person-aliases.json
@@ -43,7 +45,11 @@ var StandplassPersonAliases = (function () {
             return { canonical: canonical, ids: ids };
         }
 
-        return { resolve: resolve };
+        function canonicalOf(pid) {
+            return aliases[pid] || pid;
+        }
+
+        return { resolve: resolve, canonicalOf: canonicalOf };
     }
 
     var caches = {};
