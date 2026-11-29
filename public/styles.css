@@ -2321,12 +2321,12 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
    appendFooter() into custom-element shadow roots only. The class is never
    emitted on the site's own pages (mountDirect doesn't call appendFooter,
    and the hostname check skips the own domain entirely), so this rule is
-   inert outside an embed. Right-aligned, muted, small; the link follows
+   inert outside an embed. Centered, muted, small; the link follows
    the house conventions (accent hover, visible focus ring). */
 .sp-embed-footer {
     display: block;
     margin-top: 1.25rem;
-    text-align: right;
+    text-align: center;
     font-size: 0.75rem;
     color: var(--text-muted);
     text-decoration: none;
