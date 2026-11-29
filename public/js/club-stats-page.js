@@ -4,7 +4,7 @@
 // metrics, and a drilldown view with in-depth stats per club. Uses the same
 // data/felt + data/bane JSON the felt/bane results views already use.
 //
-// Pure stats functions (computeClubStats, rankClubs, computeYearOverYear,
+// Pure stats functions (computeClubStats, rankClubs,
 // renderLineChart) are exported for node:assert testing. init() handles DOM
 // wiring and is manual-QA'd per project convention.
 var StandplassClubStats = (function () {
@@ -247,28 +247,6 @@ var StandplassClubStats = (function () {
                 if (diff !== 0) { return diff; }
                 return a.club.localeCompare(b.club, 'no');
             });
-    }
-
-    // Per-club delta in unique shooters between two years.
-    // Returns array of { club, current, previous, delta, isNew }.
-    // isNew = true when the club had 0 shooters in the previous year.
-    // Clubs only in previous year (gone) are included with current=0.
-    function computeYearOverYear(currentStats, previousStats) {
-        var allClubs = {};
-        Object.keys(currentStats || {}).forEach(function (k) { allClubs[k] = true; });
-        Object.keys(previousStats || {}).forEach(function (k) { allClubs[k] = true; });
-
-        return Object.keys(allClubs).map(function (club) {
-            var cur = (currentStats && currentStats[club]) ? currentStats[club].uniqueShooters : 0;
-            var prev = (previousStats && previousStats[club]) ? previousStats[club].uniqueShooters : 0;
-            return {
-                club: club,
-                current: cur,
-                previous: prev,
-                delta: cur - prev,
-                isNew: prev === 0 && cur > 0
-            };
-        });
     }
 
     // competitionId → normalized organizer name for one year/program —
@@ -1792,18 +1770,31 @@ var StandplassClubStats = (function () {
             var byCompetitions = rankClubs(stats, 'competitionsAttended', { minShooters: 0, minStarts: 0 });
             var byTopThree = rankClubs(stats, 'topThree', { minShooters: 0, minStarts: 0 });
 
-            // Year-over-year (størst økning) — full ranked list; the
-            // expandable card pages it, so no pre-slice here (the old
-            // pre-slice is why this toplist never had a "Vis alle").
-            var yoyHtml = '';
-            if (prevStats && Object.keys(prevStats).length) {
-                var yoy = computeYearOverYear(stats, prevStats)
-                    .filter(function (c) { return c.previous >= 5 && !c.isNew; })
-                    .sort(function (a, b) { return b.delta - a.delta; });
-                yoyHtml = toplistCard('toplist-yoy', 'Størst økning av skyttere', yoy, 'delta', 'Skyttere',
-                    'Størst økning av aktive skyttere siden ' + prevYear, null, null,
-                    function (entry) { return StandplassRankingBand.deltaCellHtml(entry.delta); });
-            }
+            // Mesterskap gold card (owner ruling 2026-11-29: gold only).
+            // Replaces the obsolete størst-økning card — the Endring
+            // column carries that story now, without the old card's
+            // small-club guard. Follows the page's year + program
+            // filters like every other card; no threshold — every club
+            // with a gold shows.
+            var goldBranches = activeProgram === 'alle'
+                ? ['felt', 'bane'] : [activeProgram];
+            var goldIndexes = mestereIndexes.filter(function (e) {
+                return e.year === activeYear
+                    && goldBranches.indexOf(e.branch) >= 0;
+            }).map(function (e) { return e.index; });
+            var goldRows = StandplassMestereData.goldRowsByClub(goldIndexes);
+            var mesterskapHtml = goldRows.length
+                ? toplistCard('toplist-mesterskap', 'Flest mesterskapsgull (individuelt + lag)',
+                    goldRows, 'total', 'Gull', 'Flest mesterskapsgull, individuelt + lag, per klubb',
+                    [{ key: 'km', label: 'km' }, { key: 'dm', label: 'dm' },
+                     { key: 'nm', label: 'nm' }])
+                : '<section class="ranking-card club-stats-section">'
+                    + '<div class="ranking-card-header">'
+                    + '<h2 class="ranking-card-title">Flest mesterskapsgull (individuelt + lag)</h2>'
+                    + '</div>'
+                    + '<p class="ranking-status-msg">Ingen mesterskapsgull i '
+                    + activeYear + ' for ' + activeProgram + '.</p>'
+                    + '</section>';
 
             // Flest stevner arrangert (competition-level organizationName)
             var organizerCounts = {};
@@ -1862,7 +1853,7 @@ var StandplassClubStats = (function () {
                 + toplistCard('toplist-attended', 'Flest stevnedeltakelser', byCompetitions, 'competitionsAttended', 'Stevner', null,
                     [{ key: 'clubStevner', label: 'Klubbstevner' }, { key: 'otherStevner', label: 'Andre stevner' }])
                 + toplistCard('toplist-top3', 'Flest topp-3 plasseringer', byTopThree, 'topThree', 'Plasseringer')
-                + yoyHtml
+                + mesterskapHtml
                 + organizerHtml
                 + '</div>'
                 + yearNote
@@ -2315,10 +2306,37 @@ var StandplassClubStats = (function () {
             return fetcher.fetchBirthyears(base).catch(function () { return null; });
         }
 
+        // Mestere indexes for the gold card (both branches, all years —
+        // the page already loads every year file, so the 12 small
+        // championship indexes ride the same gate). Per-fetch failures
+        // are skipped years/branches, never a broken page — the person
+        // modal's mestere-entries pattern.
+        var mestereIndexes = [];
+        function loadMestereIndexes() {
+            var jobs = [];
+            for (var y = FIRST_YEAR; y <= CURRENT_YEAR; y++) {
+                (function (year) {
+                    ['felt', 'bane'].forEach(function (branch) {
+                        jobs.push(
+                            fetcher.fetchMestere('/data/' + branch + '/mestere', year)
+                                .then(function (index) {
+                                    return { year: year, branch: branch, index: index };
+                                })
+                                .catch(function () { return null; })
+                        );
+                    });
+                })(y);
+            }
+            return Promise.all(jobs).then(function (entries) {
+                mestereIndexes = entries.filter(Boolean);
+            });
+        }
+
         Promise.all([
             loadAllYears(),
             fetchBirthyearsSafe('/data/felt'),
             fetchBirthyearsSafe('/data/bane'),
+            loadMestereIndexes(),
             // The alias resolver rides the same gate: canonicalized
             // grouping must be in place before any rendering. load()
             // never rejects (a failed fetch degrades to identity), so
@@ -2328,7 +2346,7 @@ var StandplassClubStats = (function () {
             dataLoaded = true;
             birthyears.felt = loaded[1];
             birthyears.bane = loaded[2];
-            aliasResolver = loaded[3];
+            aliasResolver = loaded[4];
             // One walk over all year files: accumulates club names AND the
             // per-family row sets for the luft-only classification (a
             // property of the shooter across the whole family — all clubs,
@@ -2355,7 +2373,6 @@ var StandplassClubStats = (function () {
         esc: esc,
         computeClubStats: computeClubStats,
         rankClubs: rankClubs,
-        computeYearOverYear: computeYearOverYear,
         buildCompOrganizerIndex: buildCompOrganizerIndex,
         ALWAYS_OPEN_DISCIPLINES: ALWAYS_OPEN_DISCIPLINES,
         effectiveClass: effectiveClass,

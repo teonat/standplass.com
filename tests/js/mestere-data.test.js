@@ -308,6 +308,46 @@ assert.strictEqual(fallbackRows[0].club, 'Fallback PK',
     'a membered team with no resolved club falls back to the first member club');
 assert.deepStrictEqual(fallbackRows[0].kmLag, { Gull: 0, Sølv: 1, Bronse: 0 });
 
+// ── goldRowsByClub: the klubbstatistikk gold card ───────────────────
+// Gold medals only (owner ruling 2026-11-29): per club, km/dm/nm
+// columns count gull (individual + lag, once per team gull), total
+// sums them; zero-gold clubs are filtered out; total desc, name asc.
+
+var goldIndex = { year: 2026, comps: [comp('g1', {
+    km: [sec('Felt Fin', 'U', [
+        { medal: 'Gull', personId: 'p1', name: 'Anne', club: 'Klub A', sum: 90 },
+        { medal: 'Sølv', personId: 'p2', name: 'Berit', club: 'Klub B', sum: 80 }
+    ])],
+    dm: [sec('Felt Grov', 'U', [
+        { medal: 'Gull', personId: 'p1', name: 'Anne', club: 'Klub A', sum: 85 }
+    ])],
+    nm: [sec('NM Fin', 'U', [
+        { medal: 'Gull', personId: 'p3', name: 'Carl', club: 'Klub C', sum: 88 }
+    ])],
+    kmLag: [sec('Felt Lag', 'Lag Å', [
+        { medal: 'Gull', team: 'Klub A lag', club: 'Klub A',
+          members: [{ personId: 'p1' }, { personId: 'p2' }, { personId: 'p3' }] }
+    ])]
+})] };
+var goldRows = MD.goldRowsByClub([goldIndex]);
+assert.deepStrictEqual(goldRows, [
+    { club: 'Klub A', km: 2, dm: 1, nm: 0, total: 3 },
+    { club: 'Klub C', km: 0, dm: 0, nm: 1, total: 1 }
+], 'gull per scope column (km picks up the lag gull as +1, not +3); ' +
+   'Klub B has only a sølv and is filtered out entirely');
+assert.deepStrictEqual(MD.goldRowsByClub([]), [], 'no indexes → no rows');
+
+// Sort: total desc, ties by club name (Norwegian collation).
+var tieIndex = { year: 2026, comps: [comp('t1', {
+    km: [sec('Felt Fin', 'U', [
+        { medal: 'Gull', personId: 'q1', name: 'Åse', club: 'Ålesund PK', sum: 90 },
+        { medal: 'Gull', personId: 'q2', name: 'Bård', club: 'Bodø PK', sum: 88 }
+    ])]
+})] };
+assert.deepStrictEqual(MD.goldRowsByClub([tieIndex]).map(function (r) { return r.club; }),
+    ['Bodø PK', 'Ålesund PK'],
+    'equal totals tie-break by club name, not by medal order or podium order');
+
 // ── programRank ────────────────────────────────────────────────────────
 // Specificity-ordered keyword scan: 'Sp-Revolver' contains 'revolver' but
 // is a spesial øvelse, so the sp- keywords are checked first.

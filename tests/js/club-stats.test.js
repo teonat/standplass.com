@@ -189,71 +189,20 @@ var defaultFiltered = CS.rankClubs(stats, 'uniqueShooters');
 assert.strictEqual(defaultFiltered.length, 1, 'default thresholds keep only Klubb A');
 assert.strictEqual(defaultFiltered[0].club, 'Klubb A');
 
-// ── computeYearOverYear ────────────────────────────────────────────────
-
-var currentStats = {
-    'Klubb A': { uniqueShooters: 10, totalStarts: 30 },
-    'Klubb B': { uniqueShooters: 5, totalStarts: 15 },
-    'Klubb C': { uniqueShooters: 8, totalStarts: 20 }
-};
-var previousStats = {
-    'Klubb A': { uniqueShooters: 7, totalStarts: 25 },
-    'Klubb B': { uniqueShooters: 5, totalStarts: 12 },
-    'Klubb D': { uniqueShooters: 3, totalStarts: 8 }
-};
-
-var yoy = CS.computeYearOverYear(currentStats, previousStats);
-
-// Find specific clubs
-function findClub(arr, name) { return arr.filter(function (c) { return c.club === name; })[0]; }
-
-var a = findClub(yoy, 'Klubb A');
-assert.strictEqual(a.current, 10, 'Klubb A current: 10');
-assert.strictEqual(a.previous, 7, 'Klubb A previous: 7');
-assert.strictEqual(a.delta, 3, 'Klubb A delta: +3');
-assert.strictEqual(a.isNew, false, 'Klubb A is not new');
-
-var b = findClub(yoy, 'Klubb B');
-assert.strictEqual(b.current, 5, 'Klubb B current: 5');
-assert.strictEqual(b.previous, 5, 'Klubb B previous: 5');
-assert.strictEqual(b.delta, 0, 'Klubb B delta: 0');
-assert.strictEqual(b.isNew, false, 'Klubb B is not new');
-
-var c = findClub(yoy, 'Klubb C');
-assert.strictEqual(c.current, 8, 'Klubb C current: 8 (new club)');
-assert.strictEqual(c.previous, 0, 'Klubb C previous: 0');
-assert.strictEqual(c.delta, 8, 'Klubb C delta: +8');
-assert.strictEqual(c.isNew, true, 'Klubb C is new');
-
-var d = findClub(yoy, 'Klubb D');
-assert.strictEqual(d.current, 0, 'Klubb D current: 0 (gone)');
-assert.strictEqual(d.previous, 3, 'Klubb D previous: 3');
-assert.strictEqual(d.delta, -3, 'Klubb D delta: -3');
-assert.strictEqual(d.isNew, false, 'Klubb D is not new (had shooters before)');
-
-// Total clubs: A, B, C, D
-assert.strictEqual(yoy.length, 4, 'all 4 clubs across both years');
-
-// Absolute increase, not percentage
-assert.strictEqual(findClub(yoy, 'Klubb A').delta, 3, 'absolute delta (10-7=3), not percentage');
-
-// Empty inputs
-assert.strictEqual(CS.computeYearOverYear(null, null).length, 0, 'null inputs → empty');
-
-// ── signed deltas ──────────────────────────────────────────────────────
-// formatSignedDelta retired into ranking-band.js's deltaCellHtml
-// (colored cells); its sign convention is pinned in
-// test/ranking-band.test.js.
-assert.strictEqual(CS.computeYearOverYear({}, {}).length, 0, 'empty inputs → empty');
-assert.strictEqual(CS.computeYearOverYear(currentStats, null).length, 3, 'null previous → all current clubs are new');
-
-// Club with 0 shooters in one year
-var zeroStats = { 'Klubb X': { uniqueShooters: 0, totalStarts: 0 } };
-var zeroYoy = CS.computeYearOverYear(zeroStats, { 'Klubb X': { uniqueShooters: 5, totalStarts: 10 } });
-var x = findClub(zeroYoy, 'Klubb X');
-assert.strictEqual(x.current, 0, 'zero current shooters');
-assert.strictEqual(x.previous, 5, 'previous had 5');
-assert.strictEqual(x.delta, -5, 'delta: -5');
+// ── computeYearOverYear: retired ────────────────────────────────────────
+// Its only consumer (the størst-økning card) was replaced by the
+// mesterskap gold card; the Endring column computes its delta inline
+// from prevStats and never used it. Deleted per the table-renderer.js
+// retirement precedent — a source-scan pin proves nothing references
+// it, the same way embed.test.js pins the retired renderer's absence.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+    assert.ok(src.indexOf('computeYearOverYear') === -1,
+        'computeYearOverYear is retired — nothing may reference it');
+})();
 
 // ── renderLineChart ────────────────────────────────────────────────────
 
@@ -1304,6 +1253,30 @@ assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
         'club sort: Klubb C keeps rank 2');
     assert.ok(byClubDesc.indexOf('<tr data-dt-row="1">') < byClubDesc.indexOf('<tr data-dt-row="0">'),
         'club sort desc: Klubb C renders first, A & B second');
+})();
+
+// ── Source-scan pins: the gold card's DOM wiring ──────────────────────
+// renderToplists is DOM code (manual QA territory), so its wiring is
+// pinned by source text (the embed.js precedent): the gold card renders
+// through goldRowsByClub with the year+program-filtered mestere
+// indexes, and the retired yoy card is fully gone.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+    var renderIdx = src.indexOf('function renderToplists');
+    assert.ok(renderIdx !== -1, 'renderToplists exists');
+    assert.ok(src.indexOf('StandplassMestereData.goldRowsByClub', renderIdx) !== -1,
+        'renderToplists builds the gold card through goldRowsByClub');
+    assert.ok(src.indexOf("toplistCard('toplist-mesterskap'", renderIdx) !== -1,
+        'the gold card renders via toplistCard');
+    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1,
+        'the gold card slices mestereIndexes by year + program');
+    assert.ok(src.indexOf('toplist-yoy') === -1,
+        'the retired størst-økning card is fully gone');
+    assert.ok(src.indexOf("Ingen mesterskapsgull i '") !== -1,
+        'empty scope renders the message-only card');
 })();
 
 console.log('club-stats.test.js: all tests passed');

@@ -217,6 +217,27 @@ var StandplassMestereData = (function () {
             });
     }
 
+    // The klubbstatistikk gold card's rows (owner ruling 2026-11-29:
+    // gold only): per club, one column per championship scope — km/dm/
+    // nm count gull, individual + lag (once per team gull, per
+    // summarizeByClub) — plus their total. Clubs with no gold are
+    // filtered out; sorted total desc, ties by club name.
+    function goldRowsByClub(indexes) {
+        return summarizeByClub(indexes)
+            .map(function (row) {
+                var km = row.km.Gull + row.kmLag.Gull;
+                var dm = row.dm.Gull + row.dmLag.Gull;
+                var nm = row.nm.Gull + row.nmLag.Gull;
+                return { club: row.club, km: km, dm: dm, nm: nm,
+                         total: km + dm + nm };
+            })
+            .filter(function (r) { return r.total > 0; })
+            .sort(function (a, b) {
+                if (a.total !== b.total) { return b.total - a.total; }
+                return a.club.localeCompare(b.club, 'no');
+            });
+    }
+
     // Championship program order (felt): Fin, Grov, Revolver, Militær,
     // Spesial, Magnum; øvelser outside the families rank after them.
     // The scan is specificity-ordered — 'Sp-Revolver' contains 'revolver'
@@ -495,6 +516,7 @@ var StandplassMestereData = (function () {
         medalCounts: medalCounts,
         meritterForPerson: meritterForPerson,
         summarizeByClub: summarizeByClub,
+        goldRowsByClub: goldRowsByClub,
         programRank: programRank,
         podiumRows: podiumRows,
         filterPodiumRows: filterPodiumRows,
