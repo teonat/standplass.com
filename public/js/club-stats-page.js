@@ -1187,12 +1187,54 @@ var StandplassClubStats = (function () {
         var birthyears = { felt: null, bane: null };      // personId → year|null
         var luftOnlyMaps = { felt: null, bane: null };    // personId → true
 
+        // ── Merged-account canonicalization ────────────────────────────
+        // A merged skyting.no account keeps old results under the old
+        // ID; the alias file (loaded with the year data below) maps
+        // old → canonical. Rows are canonicalized at flatten time so
+        // every personId-keyed grouping (unique shooters, deltakere,
+        // luft-only classification) counts one row per human. Rows are
+        // fresh objects per flattenRows call, so rewriting personId
+        // here mutates no shared year data. Before the resolver lands
+        // (a modal opened from the URL during initial load), rows pass
+        // through raw — the modal fetches per-id against raw rows and
+        // unions there, so both paths yield the same entries.
+        var aliasResolver = null;
+        function flattenCanonicalRows(yearData) {
+            var rows = StandplassStevnerPage.flattenRows(yearData);
+            if (aliasResolver) {
+                rows.forEach(function (r) {
+                    if (r.personId) {
+                        r.personId = aliasResolver.canonicalOf(r.personId);
+                    }
+                });
+            }
+            return rows;
+        }
+
+        // organizedCompRow reads raw comp rows (a different vocabulary
+        // than flattenRows), so its comps get a canonicalized copy —
+        // full key copy, results' personIds mapped, shared data
+        // untouched.
+        function canonicalComp(comp) {
+            if (!aliasResolver || !comp || !comp.results) { return comp; }
+            var copy = {};
+            Object.keys(comp).forEach(function (k) { copy[k] = comp[k]; });
+            copy.results = comp.results.map(function (r) {
+                if (!r || !r.personId) { return r; }
+                var rowCopy = {};
+                Object.keys(r).forEach(function (k) { rowCopy[k] = r[k]; });
+                rowCopy.personId = aliasResolver.canonicalOf(r.personId);
+                return rowCopy;
+            });
+            return copy;
+        }
+
         function ageRowsByYear(base, scopeClub) {
             var out = [];
             for (var y = FIRST_YEAR; y <= CURRENT_YEAR; y++) {
                 var key = base + '|' + y;
                 if (!yearData[key]) { continue; }
-                var rows = StandplassStevnerPage.flattenRows(yearData[key]);
+                var rows = flattenCanonicalRows(yearData[key]);
                 if (scopeClub) {
                     rows = rows.filter(function (r) {
                         return r.club && StandplassStevnerPage.normalizeClub(r.club) === StandplassStevnerPage.normalizeClub(scopeClub);
@@ -1334,13 +1376,13 @@ var StandplassClubStats = (function () {
                     : activeProgram === 'felt' ? ['/data/felt'] : ['/data/bane'];
                 return Promise.all(bases.map(function (base) {
                     return fetcher.fetchYear(base, year).then(function (yd) {
-                        return StandplassStevnerPage.flattenRows(yd);
+                        return flattenCanonicalRows(yd);
                     });
                 })).then(function (rowSets) {
                     var rows = [];
                     rowSets.forEach(function (set) { rows = rows.concat(set); });
                     return rows.filter(function (r) { return r.personId === personId; }).map(function (r) {
-                        return { date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
+                        return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
                             competition: r.competition, position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };
                     });
                 });
@@ -1521,7 +1563,7 @@ var StandplassClubStats = (function () {
             bases.forEach(function (base) {
                 var key = base + '|' + year;
                 if (yearData[key]) {
-                    rows = rows.concat(StandplassStevnerPage.flattenRows(yearData[key]));
+                    rows = rows.concat(flattenCanonicalRows(yearData[key]));
                 }
             });
             return rows;
@@ -1913,7 +1955,7 @@ var StandplassClubStats = (function () {
                 comps.forEach(function (comp) {
                     if (StandplassStevnerPage.normalizeClub(comp.organizationName) === StandplassStevnerPage.normalizeClub(resolved)) {
                         clubCompIds[comp.id] = true;
-                        organizedComps.push(organizedCompRow(comp, resolved));
+                        organizedComps.push(organizedCompRow(canonicalComp(comp), resolved));
                     }
                 });
             });
@@ -2273,17 +2315,27 @@ var StandplassClubStats = (function () {
             return fetcher.fetchBirthyears(base).catch(function () { return null; });
         }
 
-        Promise.all([loadAllYears(), fetchBirthyearsSafe('/data/felt'), fetchBirthyearsSafe('/data/bane')]).then(function (loaded) {
+        Promise.all([
+            loadAllYears(),
+            fetchBirthyearsSafe('/data/felt'),
+            fetchBirthyearsSafe('/data/bane'),
+            // The alias resolver rides the same gate: canonicalized
+            // grouping must be in place before any rendering. load()
+            // never rejects (a failed fetch degrades to identity), so
+            // it cannot fail the page.
+            StandplassPersonAliases.load(window.fetch.bind(window), '')
+        ]).then(function (loaded) {
             dataLoaded = true;
             birthyears.felt = loaded[1];
             birthyears.bane = loaded[2];
+            aliasResolver = loaded[3];
             // One walk over all year files: accumulates club names AND the
             // per-family row sets for the luft-only classification (a
             // property of the shooter across the whole family — all clubs,
             // all years).
             var famRows = { felt: [], bane: [] };
             Object.keys(yearData).forEach(function (key) {
-                var rows = StandplassStevnerPage.flattenRows(yearData[key]);
+                var rows = flattenCanonicalRows(yearData[key]);
                 rows.forEach(function (r) {
                     if (r.club) { allClubNames[r.club] = true; }
                 });

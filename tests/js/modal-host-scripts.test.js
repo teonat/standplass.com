@@ -16,6 +16,7 @@ var path = require('node:path');
 
 var REQUIRED = [
     '/js/person-modal.js',
+    '/js/person-aliases.js',
     '/js/person-modal-controller.js',
     '/js/ranking-band.js',
     '/js/data-table.js',

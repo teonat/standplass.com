@@ -339,6 +339,25 @@ assert.ok(html.indexOf('Grovfelt') !== -1 && html.indexOf('Fellesfelt') !== -1, 
     assert.strictEqual(StandplassPersonModal.findNearestPoint([], 10, 10, 16), -1, 'no dots resolves to nothing');
 })();
 
+// --- entry sources carry personId (merged-account name preference) -----
+// The controller's header-name preference compares entry.personId
+// against the resolved canonical id; every fetchEntriesForYear mapping
+// must therefore include personId, or the preference silently degrades
+// to the first entry's name. Source-scan pin (the embed.js precedent):
+// DOM-adjacent page wiring verified by its source text.
+var fs = require('node:fs');
+var path = require('node:path');
+['stevner-page.js', 'klubb-page.js', 'club-stats-page.js',
+    'mesterskap-page.js', 'nasjonalt-page.js'].forEach(function (f) {
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js', f), 'utf8');
+    var at = src.indexOf('fetchEntriesForYear');
+    assert.ok(at !== -1, f + ' has a fetchEntriesForYear');
+    assert.ok(src.indexOf('personId: r.personId', at) !== -1,
+        f + ': fetchEntriesForYear entries must carry personId ' +
+        '(the person-modal header prefers the canonical era\'s name)');
+});
+
 console.log('person-modal.test.js: all assertions passed');
 
 // ── resultsTableColumns: the shared-base spec for the modal's table ────
@@ -763,6 +782,28 @@ assert.deepStrictEqual(collected[2],
 assert.deepStrictEqual(
     StandplassPersonModal.collectStatusEntries(utfallLoaded, 'p2'), [],
     'a person with no statuses collects nothing');
+
+// --- collectStatusEntries: merged-account ID sets -----------------------
+// Old utfall entries live under the pre-merge personId — an ID set
+// (old + canonical) collects both eras' statuses as one history.
+var utfallLoadedOld = [
+    { year: 2023, branch: 'felt',
+      index: { year: 2023,
+          comps: { f0: { title: 'Feltskyting 2023', date: '2023-08-19' } },
+          persons: { 'p1-old': [
+              { compId: 'f0', ovelse: 'Felt Grov', klasse: 'A',
+                status: 'DNF' } ] } } }
+];
+var collectedSet = StandplassPersonModal.collectStatusEntries(
+    utfallLoadedOld.concat(utfallLoaded), ['p1', 'p1-old']);
+assert.strictEqual(collectedSet.length, 4,
+    'the ID set collects the old-id year plus the canonical-id years');
+assert.strictEqual(collectedSet[3].year, 2023,
+    'the old-id entry sorts as the oldest year');
+assert.strictEqual(collectedSet[3].compId, 'f0');
+assert.deepStrictEqual(
+    StandplassPersonModal.collectStatusEntries(utfallLoaded, ['p2', 'p3']), [],
+    'an ID set of statusless persons collects nothing');
 
 // --- Skammekroken: renderSkammekrokenBody ---------------------------------
 

@@ -51,6 +51,8 @@ var dtIdx = embedSource.indexOf("'/js/data-table.js'");
 assert.ok(dtIdx !== -1, 'embed.js loads data-table.js');
 assert.ok(embedSource.indexOf("'/js/resultfile-modal.js'") !== -1,
     'embed.js loads resultfile-modal.js (the stevne cards\' Resultatfil action)');
+assert.ok(embedSource.indexOf("'/js/person-aliases.js'") !== -1,
+    'embed.js loads person-aliases.js (merged-account ID resolution for the person modal)');
 assert.ok(embedSource.indexOf("'/js/table-renderer.js'") === -1,
     'embed.js must not load the retired table-renderer.js');
 
