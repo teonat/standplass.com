@@ -54,4 +54,73 @@ assert.ok(embedSource.indexOf("'/js/resultfile-modal.js'") !== -1,
 assert.ok(embedSource.indexOf("'/js/table-renderer.js'") === -1,
     'embed.js must not load the retired table-renderer.js');
 
+// --- countPath: where an embed's usage beacon lands -------------------
+// /embed/<hostname>/<view> in GoatCounter, or null when the host must
+// not be counted: the site's own domain (its pages are already
+// pageview-counted by site-chrome.js's script) and local dev hosts, so
+// the localhost embed-check rig never pollutes real usage numbers.
+assert.strictEqual(StandplassEmbed.countPath('example.com', 'felt'), '/embed/example.com/felt');
+assert.strictEqual(StandplassEmbed.countPath('www.example.com', 'bane'), '/embed/www.example.com/bane',
+    'a www-prefixed host is its own hostname');
+assert.strictEqual(StandplassEmbed.countPath('klubb.example.com', 'terminliste'), '/embed/klubb.example.com/terminliste',
+    'ordinary subdomains are not special-cased');
+assert.strictEqual(StandplassEmbed.countPath('', 'felt'), null, 'empty hostname (a file:// page) is skipped');
+assert.strictEqual(StandplassEmbed.countPath('standplass.com', 'felt'), null, 'the site\'s own domain is never counted');
+assert.strictEqual(StandplassEmbed.countPath('localhost', 'felt'), null);
+assert.strictEqual(StandplassEmbed.countPath('app.localhost', 'felt'), null, '*.localhost subdomains are local dev');
+assert.strictEqual(StandplassEmbed.countPath('127.0.0.1', 'felt'), null, 'IPv4 loopback');
+assert.strictEqual(StandplassEmbed.countPath('127.42.0.9', 'felt'), null, 'the whole 127.* range is loopback');
+assert.strictEqual(StandplassEmbed.countPath('::1', 'felt'), null, 'IPv6 loopback');
+assert.strictEqual(StandplassEmbed.countPath('[::1]', 'felt'), null,
+    'IPv6 loopback in its URL-serialized bracketed form -- what location.hostname actually reports');
+
+// --- footerMarkup: the attribution link every embed appends -----------
+// Known views deep-link to that view's standplass.com page. Anything
+// else -- including a hostile attribute value -- links to the homepage,
+// with the raw value never interpolated anywhere in the markup.
+assert.strictEqual(StandplassEmbed.footerMarkup('felt'),
+    '<a class="sp-embed-footer" href="https://standplass.com/felt" target="_blank" rel="noopener">Powered by standplass.com</a>');
+assert.strictEqual(StandplassEmbed.footerMarkup('terminliste'),
+    '<a class="sp-embed-footer" href="https://standplass.com/terminliste" target="_blank" rel="noopener">Powered by standplass.com</a>');
+var hostileFooter = StandplassEmbed.footerMarkup('"><script>alert(1)</script>');
+assert.strictEqual(hostileFooter,
+    '<a class="sp-embed-footer" href="https://standplass.com" target="_blank" rel="noopener">Powered by standplass.com</a>',
+    'an unknown view links to the homepage');
+assert.strictEqual(hostileFooter.indexOf('alert(1)'), -1,
+    'the raw attribute value never appears in the footer markup');
+assert.strictEqual(StandplassEmbed.footerMarkup(),
+    '<a class="sp-embed-footer" href="https://standplass.com" target="_blank" rel="noopener">Powered by standplass.com</a>',
+    'an absent view attribute also links to the homepage');
+
+// --- Wiring pins (source-scan) -----------------------------------------
+// The DOM half of both features can't run under Node (no custom
+// element, no location), so -- same precedent as the DEPENDENCY_PATHS
+// pins above -- the wiring is pinned by its source text: the beacon
+// is a fire-and-forget Image() to GoatCounter's count endpoint with
+// referrerPolicy 'origin' (the referrer column stays hostname-only,
+// matching the hostname-only path), and appendFooter carries the same
+// own-domain skip countPath's skip list uses. appendFooter must be
+// called from all three mount points (unknown-view, normal,
+// load-failure) so the footer is present in every state.
+assert.ok(embedSource.indexOf('countPath(window.location.hostname, view)') !== -1,
+    'the beacon path comes from the tested countPath helper');
+assert.ok(embedSource.indexOf('referrerPolicy = \'origin\'') !== -1,
+    'the beacon sends its referrer origin-only');
+assert.ok(embedSource.indexOf('https://standplass.goatcounter.com/count') !== -1,
+    'the beacon targets the GoatCounter count endpoint');
+assert.ok(embedSource.indexOf('new Image()') !== -1,
+    'the beacon is an Image() fire-and-forget request');
+assert.ok(embedSource.indexOf("'&r=' + encodeURIComponent(window.location.origin)") !== -1,
+    'the beacon passes the embedding page\'s origin as r= — GoatCounter\'s /count reads the referrer from the r param only, never the Referer header');
+var appendFooterIdx = embedSource.indexOf('function appendFooter');
+assert.ok(appendFooterIdx !== -1, 'appendFooter exists (footer wiring)');
+assert.ok(embedSource.indexOf('window.location.hostname === \'standplass.com\'', appendFooterIdx) !== -1,
+    'appendFooter never renders the footer on the site\'s own domain');
+assert.strictEqual((embedSource.match(/appendFooter\(/g) || []).length, 4,
+    'appendFooter: one definition + three call sites (unknown-view, normal, load-failure)');
+var unknownViewIdx = embedSource.indexOf('Ukjent visning for &lt;standplass-results&gt;');
+assert.ok(unknownViewIdx !== -1, 'the unknown-view error path exists');
+assert.ok(embedSource.indexOf('attachStyles(shadow, true)', unknownViewIdx) !== -1,
+    'the unknown-view path attaches the stylesheets so the error-state footer is styled too');
+
 console.log('embed.test.js: all assertions passed');

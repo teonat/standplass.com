@@ -151,6 +151,60 @@ var StandplassEmbed = (function () {
         return SAFE_ID_PREFIX.test(rawIdPrefix) ? rawIdPrefix : view;
     }
 
+    // Where a third-party embed's usage pageview lands in GoatCounter:
+    // /embed/<hostname>/<view>. Null -- never count -- when the page is
+    // not a genuine third-party embed: the site's own domain (its pages
+    // are already pageview-counted by site-chrome.js's script) and local
+    // dev hosts, so the localhost embed-check rig never pollutes real
+    // usage numbers. The hostname is where the page genuinely runs,
+    // which is exactly what the count is meant to record -- knowing who
+    // embeds us, not gating anything on the answer.
+    function countPath(hostname, view) {
+        if (!hostname
+            || hostname === 'standplass.com'
+            || hostname === 'localhost'
+            || hostname === '::1'
+            || hostname === '[::1]'
+            || /\.localhost$/.test(hostname)
+            || /^127\./.test(hostname)) {
+            return null;
+        }
+        return '/embed/' + hostname + '/' + view;
+    }
+
+    // The attribution link appended to every custom-element embed's
+    // shadow root (never mountDirect -- own pages carry the site chrome
+    // already). Hardcoded to the canonical site rather than SELF_ORIGIN:
+    // the link text says standplass.com, so it must lead there even
+    // when this file is served from a fork or a local rig. A known view
+    // deep-links to that view's page; anything else links to the
+    // homepage, with the raw attribute value never interpolated into
+    // the markup (it is host-supplied text -- see esc()'s rationale).
+    function footerMarkup(view) {
+        var href = Object.prototype.hasOwnProperty.call(VIEWS, view)
+            ? 'https://standplass.com/' + view
+            : 'https://standplass.com';
+        return '<a class="sp-embed-footer" href="' + href + '" target="_blank" rel="noopener">Powered by standplass.com</a>';
+    }
+
+    // Appends the attribution link into a shadow-tree node. Called from
+    // every mount point inside the custom element's connectedCallback --
+    // the unknown-view early return, the normal .then, and the
+    // dependency-load .catch -- so the footer is present in every state,
+    // including the failures where attribution matters most. Never on the
+    // site's own domain: the same unspoofable hostname check countPath's
+    // skip list uses, belt-and-braces for own pages staying footer-free
+    // (they mount via mountDirect anyway, which never calls this).
+    // A <template> parses the fixed markup because ShadowRoot has no
+    // insertAdjacentHTML (an Element method), and appendChild of the
+    // template's fragment inserts the <a> with no wrapper node.
+    function appendFooter(parent, view) {
+        if (window.location.hostname === 'standplass.com') { return; }
+        var tpl = document.createElement('template');
+        tpl.innerHTML = footerMarkup(view);
+        parent.appendChild(tpl.content);
+    }
+
     // Everything stevner-page.js needs, loaded once at runtime by whichever
     // adapter mounts first (mountDirect or the custom element) -- these load
     // in parallel, since none of them reference each other at top-level
@@ -293,6 +347,12 @@ var StandplassEmbed = (function () {
     // instead of a silent, confusing collision.
     var seenSyncedNamespaces = {};
 
+    // Which views have already sent their usage beacon on this page load:
+    // once per view (two elements showing the same view on one page count
+    // once), and a detached/reattached element refiring connectedCallback
+    // never double-counts.
+    var countedEmbedViews = {};
+
     // Subclassing a built-in element (HTMLElement) requires real ES6 class
     // syntax -- there is no correct ES5 prototype-chain workaround for this,
     // unlike the rest of this codebase's var/function IIFE convention. Guard
@@ -315,7 +375,39 @@ var StandplassEmbed = (function () {
                     var shadow = el.attachShadow({ mode: 'open' });
                     shadow.innerHTML = '<p>Ukjent visning for &lt;standplass-results&gt;: "'
                         + esc(view || '(mangler)') + '". Gyldige verdier: ' + Object.keys(VIEWS).join(', ') + '.</p>';
+                    appendFooter(shadow, view);
+                    // The error state gets the stylesheets too, so the footer
+                    // (and the message above it) render with the embed's own
+                    // typography instead of the host page's. Fire-and-forget:
+                    // attachStyles resolves even when a sheet fails to load,
+                    // and there is nothing to do after.
+                    attachStyles(shadow, true);
                     return;
+                }
+
+                // Usage beacon -- one per view per page load, third-party
+                // hosts only (countPath's skip list covers the site's own
+                // domain and local dev rigs, so the localhost rig never
+                // pollutes real numbers). Placed below the unknown-view
+                // early return on purpose: a broken element is not usage.
+                // Fire-and-forget: an adblocker blocking the request fails
+                // as a silent image error -- the same ceiling as all
+                // client-side analytics.
+                var beaconPath = countPath(window.location.hostname, view);
+                if (beaconPath && !countedEmbedViews[view]) {
+                    countedEmbedViews[view] = true;
+                    var img = new Image();
+                    // referrerPolicy origin-only AND an explicit r= param:
+                    // GoatCounter's /count reads the referrer from the
+                    // query param only and ignores the Referer header, so
+                    // without r= the hit would land with no referrer at
+                    // all. The origin (scheme + host) is all the referrer
+                    // column should ever show -- same hostname-only stance
+                    // as the path itself.
+                    img.referrerPolicy = 'origin';
+                    img.src = 'https://standplass.goatcounter.com/count?p=' + encodeURIComponent(beaconPath)
+                        + '&t=' + encodeURIComponent('Embed: ' + view)
+                        + '&r=' + encodeURIComponent(window.location.origin);
                 }
 
                 // A host-supplied id="" flows straight into buildMarkup's
@@ -375,6 +467,10 @@ var StandplassEmbed = (function () {
 
                 Promise.all([attachStyles(shadowRoot, true), ensureDependencies(true)]).then(function () {
                     wrapper.innerHTML = buildMarkupFor(idPrefix, view, compact);
+                    // Before the reveal (visibility below) so the footer is
+                    // never a flash of unstyled content -- it is part of the
+                    // embed's chrome, not the view's content.
+                    appendFooter(wrapper, view);
                     wrapper.style.visibility = '';
 
                     var mode = StandplassModeResolve.resolveMode({
@@ -419,6 +515,9 @@ var StandplassEmbed = (function () {
                     // unhandled rejection in the host's console.
                     wrapper.style.visibility = '';
                     wrapper.innerHTML = '<p>' + esc('Kunne ikke laste nødvendige ressurser.') + '</p>';
+                    // Attribution matters most where the widget failed --
+                    // the visitor still gets the way back to the source.
+                    appendFooter(wrapper, view);
                 });
             }
         }
@@ -426,7 +525,7 @@ var StandplassEmbed = (function () {
         customElements.define('standplass-results', StandplassResultsElement);
     }
 
-    return { VIEWS: VIEWS, buildMarkup: buildMarkup, esc: esc, safeIdPrefix: safeIdPrefix, mountDirect: mountDirect };
+    return { VIEWS: VIEWS, buildMarkup: buildMarkup, esc: esc, safeIdPrefix: safeIdPrefix, mountDirect: mountDirect, countPath: countPath, footerMarkup: footerMarkup };
 })();
 
 if (typeof module !== 'undefined' && module.exports) {
