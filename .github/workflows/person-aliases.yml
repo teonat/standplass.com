@@ -1,0 +1,58 @@
+# .github/workflows/person-aliases.yml
+#
+# Daily person-alias census: merged skyting.no accounts (same human,
+# new skytter-ID) get their old ID mapped to the canonical one in
+# public/data/person-aliases.json. Tier-1 (certain) merges are added
+# and committed; tier-2 (needs review) candidates land in the run
+# summary for `just aliases-review` to work through locally.
+#
+# Stateless full re-census over all year files on every run — never
+# diff-based, so scraper delays or extra manual scraper runs between
+# scheduled runs can only postpone detection to the next run, never
+# lose it. Runs at 07:00 UTC, after the 04:00/06:00 scrapers and
+# before the 08:00 parse-details pass.
+name: Person aliases census
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  person-aliases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run census and report
+        # Stdlib-only script, no pip install. The full report —
+        # including the tier-2 review candidates — always lands in
+        # the step summary, whether or not anything gets committed.
+        run: |
+          python3 .github/scripts/person_aliases.py --write > census-output.txt
+          cat census-output.txt
+          echo '## Person-alias census' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat census-output.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit aliases if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/data/person-aliases.json
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            # The census prints a ready commit line — use it verbatim
+            # so the message carries the who (names) for the git log.
+            # A closure-only rewrite (a hand-edited chain getting
+            # transitively closed) changes the file without a COMMIT
+            # line, so fall back to a plain message.
+            msg="$(grep '^COMMIT: ' census-output.txt | head -1 | sed 's/^COMMIT: //')"
+            git commit -m "${msg:-chore(data): person aliases}"
+            git push
+          fi
