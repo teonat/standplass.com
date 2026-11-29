@@ -1027,6 +1027,11 @@ var StandplassStevnerPage = (function () {
             idPrefix: config.idPrefix,
             root: root,
             urlState: urlState,
+            // Merged-account ID resolution for the person modal: the
+            // alias file lives at the data root, same origin
+            // derivation as the mestere/utfall bases below — absolute
+            // in embeds, site-relative on standplass.com.
+            aliasesOrigin: mestereOrigin.replace(/\/data$/, ''),
             // Cross-branch like the mesterskap page's gren=alle (owner
             // ruling 2026-11-27): resultfile links cross branches freely
             // (a felt page opens a bane comp's file via Skammekroken, and

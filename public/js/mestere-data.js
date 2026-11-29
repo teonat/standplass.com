@@ -99,7 +99,15 @@ var StandplassMestereData = (function () {
     // 2026-11-23: the Alle/Felt/Bane switcher filters on it; null when
     // the caller passes none).
     function meritterForPerson(entries, personId) {
+        // personId: one id or an array of ids (a merged account's full
+        // set — old and canonical) — one person, every era's podiums.
         if (!personId) { return []; }
+        var idSet = {};
+        if (Array.isArray(personId)) {
+            personId.forEach(function (pid) { if (pid) { idSet[pid] = true; } });
+        } else {
+            idSet[personId] = true;
+        }
         var rows = [];
         function push(entry, comp, scope, section, medal, klasse, team) {
             rows.push({
@@ -122,7 +130,7 @@ var StandplassMestereData = (function () {
                 INDIVIDUAL_SCOPES.forEach(function (scope) {
                     (comp[scope] || []).forEach(function (section) {
                         (section.podium || []).forEach(function (row) {
-                            if (row.personId !== personId) { return; }
+                            if (!idSet[row.personId]) { return; }
                             push(entry, comp, scope, section, row.medal,
                                 section.klasse == null ? null : section.klasse,
                                 null);
@@ -131,7 +139,7 @@ var StandplassMestereData = (function () {
                     (comp[scope + 'Lag'] || []).forEach(function (section) {
                         (section.podium || []).forEach(function (row) {
                             (row.members || []).forEach(function (m) {
-                                if (m.personId !== personId) { return; }
+                                if (!idSet[m.personId]) { return; }
                                 push(entry, comp, scope, section, row.medal,
                                     lagRowKlasse(section.klasse),
                                     row.team || null);

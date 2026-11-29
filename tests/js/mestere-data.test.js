@@ -162,6 +162,34 @@ assert.deepStrictEqual(MD.meritterForPerson([{ year: 2025, index: feltIndex }], 
 assert.deepStrictEqual(MD.meritterForPerson([{ year: 2025, index: feltIndex }], null), [],
     'null personId → no merits');
 
+// ── meritterForPerson: merged-account ID sets ─────────────────────────
+// A merged skyting.no account keeps old results on the old ID — the
+// caller passes the full ID set (old + canonical) and both eras'
+// podiums are the same person's merits.
+var mergeIndex = { year: 2025, comps: [
+    comp('mc1', { region: 'Buskerud', km: [
+        sec('Felt Fin', 'U', [
+            { medal: 'Gull', personId: 'p1-old', name: 'Anne Gammel', club: 'Klub A', sum: 88 },
+            { medal: 'Sølv', personId: 'p1', name: 'Anne Ny', club: 'Klub A', sum: 84 }
+        ])] }),
+    comp('mc2', { region: 'Buskerud', kmLag: [
+        sec('Felt Lag', 'Lag Å', [
+            { medal: 'Bronse', team: 'Klub A', members: [
+                { personId: 'p1-old', name: 'Anne Gammel' },
+                { personId: 'p9', name: 'Andre' }
+            ] }
+        ])] })
+] };
+var mergeMeritter = MD.meritterForPerson(
+    [{ year: 2025, index: mergeIndex }], ['p1', 'p1-old']);
+assert.strictEqual(mergeMeritter.length, 3,
+    'an ID set matches individual podiums under both ids, plus the old-id lag membership');
+assert.deepStrictEqual(mergeMeritter.map(function (m) { return m.medal; }),
+    ['Gull', 'Sølv', 'Bronse']);
+assert.strictEqual(MD.meritterForPerson(
+    [{ year: 2025, index: mergeIndex }], ['p2', 'p3']).length, 0,
+    'an ID set of unknowns matches nothing');
+
 // ── meritterForPerson: lag merits (owner ruling 2026-11-23) ───────────
 // A team championship is a medal the person won as a member — matched
 // by the member's personId. The merit carries the team name and the

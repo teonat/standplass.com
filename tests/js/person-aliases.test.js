@@ -51,6 +51,18 @@ assert.deepStrictEqual(fileData, frozen, 'input not mutated');
 var selfResolver = PA.buildResolver({ aliases: { 'a': 'a' } });
 assert.deepStrictEqual(selfResolver.resolve('a'), { canonical: 'a', ids: ['a'] });
 
+// canonicalOf: the bulk-canonicalization path club-stats rows take —
+// a single lookup, no ID-set building.
+var canonResolver = PA.buildResolver(fileData);
+assert.strictEqual(canonResolver.canonicalOf('old1'), 'head',
+    'old id -> canonical');
+assert.strictEqual(canonResolver.canonicalOf('head'), 'head',
+    'canonical -> itself');
+assert.strictEqual(canonResolver.canonicalOf('never-seen'), 'never-seen',
+    'unknown -> itself');
+assert.strictEqual(canonResolver.canonicalOf(null), null,
+    'null passes through untouched (rows without a personId)');
+
 // ── load: one fetch, cached, URL shape, graceful degradation ────────────
 
 var loadFetchCount = 0;

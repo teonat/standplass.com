@@ -764,6 +764,28 @@ assert.deepStrictEqual(
     StandplassPersonModal.collectStatusEntries(utfallLoaded, 'p2'), [],
     'a person with no statuses collects nothing');
 
+// --- collectStatusEntries: merged-account ID sets -----------------------
+// Old utfall entries live under the pre-merge personId — an ID set
+// (old + canonical) collects both eras' statuses as one history.
+var utfallLoadedOld = [
+    { year: 2023, branch: 'felt',
+      index: { year: 2023,
+          comps: { f0: { title: 'Feltskyting 2023', date: '2023-08-19' } },
+          persons: { 'p1-old': [
+              { compId: 'f0', ovelse: 'Felt Grov', klasse: 'A',
+                status: 'DNF' } ] } } }
+];
+var collectedSet = StandplassPersonModal.collectStatusEntries(
+    utfallLoadedOld.concat(utfallLoaded), ['p1', 'p1-old']);
+assert.strictEqual(collectedSet.length, 4,
+    'the ID set collects the old-id year plus the canonical-id years');
+assert.strictEqual(collectedSet[3].year, 2023,
+    'the old-id entry sorts as the oldest year');
+assert.strictEqual(collectedSet[3].compId, 'f0');
+assert.deepStrictEqual(
+    StandplassPersonModal.collectStatusEntries(utfallLoaded, ['p2', 'p3']), [],
+    'an ID set of statusless persons collects nothing');
+
 // --- Skammekroken: renderSkammekrokenBody ---------------------------------
 
 assert.strictEqual(StandplassPersonModal.renderSkammekrokenBody([]),

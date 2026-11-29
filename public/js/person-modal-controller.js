@@ -166,6 +166,25 @@ var StandplassPersonModalController = (function () {
             }
         }
 
+        // Merged skyting.no accounts: the alias file maps every old
+        // ID directly to its cluster head (transitively closed at
+        // write time — single-hop lookups). Loaded once per page per
+        // origin from cfg.aliasesOrigin ('' on standplass.com, the
+        // embed origin in the Web Component); a failed load degrades
+        // to identity, never breaking the modal. The controller's
+        // other cross-origin data (mestereBases/utfallBases) follows
+        // the same site-relative-default / origin-absolute-embed
+        // split; only the embeddable pages pass a non-default origin.
+        var aliasResolverPromise = null;
+        function ensureAliasResolver() {
+            if (!aliasResolverPromise) {
+                aliasResolverPromise = StandplassPersonAliases.load(
+                    cfg.fetchImpl || window.fetch.bind(window),
+                    cfg.aliasesOrigin || '');
+            }
+            return aliasResolverPromise;
+        }
+
         function fetchPersonYear(personId, year) {
             personYearCache[personId] = personYearCache[personId] || {};
             if (personYearCache[personId][year]) { return Promise.resolve(personYearCache[personId][year]); }
@@ -271,8 +290,14 @@ var StandplassPersonModalController = (function () {
         // openYear (from open()'s opts.year) opens a fresh modal on a
         // specific year — a resultfile member click resolves its entry
         // on the comp's year. Deep links (urlFilters.years) still win.
-        function renderPersonModal(personId, personName, initialDisc, urlFilters, initialEntry, openYear) {
+        // resolution is the alias resolver's answer for the incoming
+        // id: {canonical, ids} — every id in the set is the same human
+        // (merged skyting.no accounts), so year fetches, merits and
+        // statuses union across the whole set.
+        function renderPersonModal(resolution, personName, initialDisc, urlFilters, initialEntry, openYear) {
             var mySeq = ++personOpenSeq;
+            var personId = resolution.canonical;
+            var personIds = resolution.ids;
             var selectedYears = (urlFilters && urlFilters.years) ? urlFilters.years.slice()
                 : [openYear || cfg.defaultYear];
             var entriesByYear = {};
@@ -407,9 +432,16 @@ var StandplassPersonModalController = (function () {
 
             function loadYearIfNeeded(year) {
                 if (entriesByYear[year]) { return Promise.resolve(); }
-                return fetchPersonYear(personId, year).then(function (entries) {
+                // One fetch per id in the person's set (cache keys stay
+                // per-id); the year's entries are the concatenation. On
+                // hosts that canonicalize rows (klubbstatistikk), the
+                // old ids' fetches come back empty and the canonical's
+                // carries everything — either way, each row once.
+                return Promise.all(personIds.map(function (pid) {
+                    return fetchPersonYear(pid, year);
+                })).then(function (perId) {
                     if (mySeq !== personOpenSeq) { return; }
-                    entriesByYear[year] = entries;
+                    entriesByYear[year] = Array.prototype.concat.apply([], perId);
                 });
             }
 
@@ -481,7 +513,7 @@ var StandplassPersonModalController = (function () {
                             panel.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste mesterskapsdata.</p>';
                             return;
                         }
-                        var merits = StandplassMestereData.meritterForPerson(entries, personId);
+                        var merits = StandplassMestereData.meritterForPerson(entries, personIds);
                         panel.innerHTML = StandplassPersonModal.renderMeritterBody(merits, {
                             compLinks: !!cfg.onOpenResultfile,
                             branch: merittBranch
@@ -499,7 +531,7 @@ var StandplassPersonModalController = (function () {
                             panel.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste utfall.</p>';
                             return;
                         }
-                        var statuses = StandplassPersonModal.collectStatusEntries(entries, personId);
+                        var statuses = StandplassPersonModal.collectStatusEntries(entries, personIds);
                         panel.innerHTML = StandplassPersonModal.renderSkammekrokenBody(statuses, {
                             compLinks: !!cfg.onOpenResultfile,
                             branch: merittBranch
@@ -672,10 +704,25 @@ var StandplassPersonModalController = (function () {
 
             Promise.all(selectedYears.map(loadYearIfNeeded)).then(function () {
                 if (mySeq !== personOpenSeq) { return; }
+                // Header name: the canonical id's name from its own
+                // entries, falling back to any entry's name (an
+                // old-id-only year carries the historical name), then
+                // to the opener's label.
                 var resolvedName = personName;
+                var fallbackName = null;
                 for (var i = 0; i < selectedYears.length && !resolvedName; i++) {
-                    resolvedName = ((entriesByYear[selectedYears[i]] || [])[0] || {}).name;
+                    var entries = entriesByYear[selectedYears[i]] || [];
+                    for (var j = 0; j < entries.length; j++) {
+                        if (entries[j].personId === personId) {
+                            resolvedName = entries[j].name;
+                            break;
+                        }
+                        if (!fallbackName && entries[j].name) {
+                            fallbackName = entries[j].name;
+                        }
+                    }
                 }
+                resolvedName = resolvedName || fallbackName;
                 // initialDisc applies on direct opens even when open()
                 // passed a metric-only urlFilters (an entry point's chart
                 // request); a p_disc deep link is the only override.
@@ -701,14 +748,14 @@ var StandplassPersonModalController = (function () {
                     setTabAvailable(
                         modalEl.querySelector('.person-modal-tab-btn[data-person-tab="meritter"]'),
                         !entries.length
-                        || StandplassMestereData.meritterForPerson(entries, personId).length > 0);
+                        || StandplassMestereData.meritterForPerson(entries, personIds).length > 0);
                 });
                 ensureStatusEntries().then(function (entries) {
                     if (mySeq !== personOpenSeq) { return; }
                     setTabAvailable(
                         modalEl.querySelector('.person-modal-tab-btn[data-person-tab="skammekroken"]'),
                         !entries.length
-                        || StandplassPersonModal.collectStatusEntries(entries, personId).length > 0);
+                        || StandplassPersonModal.collectStatusEntries(entries, personIds).length > 0);
                 });
                 refresh();
                 if (initialEntry) { activateInitialEntry(initialEntry); }
@@ -813,15 +860,22 @@ var StandplassPersonModalController = (function () {
             // through opts.year → renderPersonModal's openYear, and the
             // modal's p_year carries any non-default selection for deep
             // links.
-            cfg.urlState.setSearch(StandplassPersonModal.buildPersonUrl(cfg.urlState.getSearch(), opts.personId));
-            // opts.metric rides renderPersonModal's urlFilters slot — the
-            // same path a p_metric deep link takes — so an entry point can
-            // ask for a specific chart (a placements leaderboard opens
-            // Plassering). Without it every fresh open starts on the
-            // page's default chart.
-            renderPersonModal(opts.personId, opts.personName, opts.initialDisc || null,
-                opts.metric ? { metric: opts.metric } : null, opts.entry || null,
-                opts.year || null);
+            // The incoming id resolves to its canonical first, so the
+            // URL — shareable — always names the canonical id even when
+            // the click carried an old one (/klubb live rankings, old
+            // result rows).
+            ensureAliasResolver().then(function (resolver) {
+                var resolution = resolver.resolve(opts.personId);
+                cfg.urlState.setSearch(StandplassPersonModal.buildPersonUrl(cfg.urlState.getSearch(), resolution.canonical));
+                // opts.metric rides renderPersonModal's urlFilters slot — the
+                // same path a p_metric deep link takes — so an entry point can
+                // ask for a specific chart (a placements leaderboard opens
+                // Plassering). Without it every fresh open starts on the
+                // page's default chart.
+                renderPersonModal(resolution, opts.personName, opts.initialDisc || null,
+                    opts.metric ? { metric: opts.metric } : null, opts.entry || null,
+                    opts.year || null);
+            });
         }
 
         function openFromUrl() {
@@ -830,8 +884,16 @@ var StandplassPersonModalController = (function () {
                 var urlFilters = StandplassPersonModal.parsePersonFilterParams(cfg.urlState.getSearch());
                 // A p_entry deep link activates its entry after the data
                 // lands, exactly like opening from a clicked result row.
-                renderPersonModal(personState.personId, null, null, urlFilters,
-                    urlFilters.entry || null);
+                // An old-id deep link resolves to canonical and rewrites
+                // the person param in place.
+                ensureAliasResolver().then(function (resolver) {
+                    var resolution = resolver.resolve(personState.personId);
+                    if (resolution.canonical !== personState.personId) {
+                        cfg.urlState.setSearch(StandplassPersonModal.buildPersonUrl(cfg.urlState.getSearch(), resolution.canonical));
+                    }
+                    renderPersonModal(resolution, null, null, urlFilters,
+                        urlFilters.entry || null);
+                });
             }
         }
 

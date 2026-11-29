@@ -879,28 +879,34 @@ var StandplassPersonModal = (function () {
     // index}]) → the person's entries joined with their comps
     // metadata, newest year first, date desc within a year. Years
     // whose fetch failed are simply absent from the input; a person
-    // with no statuses collects nothing.
+    // with no statuses collects nothing. personId is one id or an
+    // array of ids (a merged account's full set — old and canonical),
+    // since old entries live under the pre-merge personId.
     function collectStatusEntries(indexEntries, personId) {
+        var idList = Array.isArray(personId) ? personId
+            : (personId ? [personId] : []);
         var out = [];
         (indexEntries || []).forEach(function (loaded) {
             var index = loaded && loaded.index;
-            var entries = index && index.persons
-                && index.persons[personId];
-            (entries || []).forEach(function (e) {
-                var comp = (index.comps || {})[e.compId] || {};
-                out.push({
-                    year: loaded.year,
-                    branch: loaded.branch,
-                    compId: e.compId,
-                    date: comp.date != null ? comp.date : null,
-                    title: comp.title != null ? comp.title : null,
-                    resultFileUrl: comp.resultFileUrl != null
-                        ? comp.resultFileUrl : null,
-                    ovelse: e.ovelse,
-                    klasse: e.klasse != null ? e.klasse : null,
-                    status: e.status,
-                    lag: e.lag === true,
-                    team: e.team != null ? e.team : null
+            idList.forEach(function (pid) {
+                var entries = index && index.persons
+                    && index.persons[pid];
+                (entries || []).forEach(function (e) {
+                    var comp = (index.comps || {})[e.compId] || {};
+                    out.push({
+                        year: loaded.year,
+                        branch: loaded.branch,
+                        compId: e.compId,
+                        date: comp.date != null ? comp.date : null,
+                        title: comp.title != null ? comp.title : null,
+                        resultFileUrl: comp.resultFileUrl != null
+                            ? comp.resultFileUrl : null,
+                        ovelse: e.ovelse,
+                        klasse: e.klasse != null ? e.klasse : null,
+                        status: e.status,
+                        lag: e.lag === true,
+                        team: e.team != null ? e.team : null
+                    });
                 });
             });
         });
