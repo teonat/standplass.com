@@ -13,6 +13,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__),
                                 '..', '..', '..',
                                 '.github', 'scripts'))
 
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
 import unittest
 
 from person_aliases import (
@@ -22,6 +28,7 @@ from person_aliases import (
     flatten_cluster,
     is_tier1,
     load_registry,
+    main,
     merge_aliases,
     review_clusters,
     score_candidate,
@@ -330,6 +337,128 @@ class ReviewClustersTest(unittest.TestCase):
         existing = {'aliases': {'ov1': 'ov2'}, 'rejected': []}
         out = review_clusters(self.clusters, self.reg, existing)
         self.assertEqual(out, [])
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.file_path = os.path.join(self.tmp, 'person-aliases.json')
+        felt = os.path.join(self.tmp, 'felt')
+        os.makedirs(felt)
+        with open(os.path.join(felt, '2021.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2021, 'competitions': [
+                {'regionOrganizationId': 'r1', 'results': [
+                    {'personId': 'old1', 'name': 'Ola Nordmann',
+                     'club': 'Klub A'},
+                ]}]}, f)
+        with open(os.path.join(felt, '2022.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2022, 'competitions': [
+                {'regionOrganizationId': 'r1', 'results': [
+                    {'personId': 'new1', 'name': 'Ola Nordmann',
+                     'club': 'Klub A'},
+                ]}]}, f)
+        with open(os.path.join(felt, 'birthyears.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'old1': 1980, 'new1': 1980}, f)
+
+    def read_file(self):
+        with open(self.file_path, encoding='utf-8') as f:
+            return json.load(f)
+
+    def run_main(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(argv, data_root=self.tmp, file_path=self.file_path)
+        return rc, buf.getvalue()
+
+    def test_write_adds_tier1_and_preserves_hand_entries(self):
+        with open(self.file_path, 'w', encoding='utf-8') as f:
+            json.dump({'aliases': {'hand': 'written'}, 'rejected': []}, f)
+        rc, out = self.run_main(['--write'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read_file(),
+                         {'aliases': {'hand': 'written', 'old1': 'new1'},
+                          'rejected': []})
+        self.assertIn('COMMIT: chore(data): person aliases: '
+                      '1 new merge', out)
+        self.assertIn('Ola Nordmann', out)
+
+    def test_write_is_idempotent(self):
+        self.run_main(['--write'])
+        first = self.read_file()
+        rc, out = self.run_main(['--write'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read_file(), first)
+        self.assertNotIn('COMMIT:', out)
+
+    def test_report_only_does_not_write(self):
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.file_path))
+        self.assertIn('1 tier-1 merge', out)
+
+    def test_rejected_pair_blocks_suggestion_and_auto_add(self):
+        # A tier-1-shaped cluster whose pair is rejected, plus a
+        # name-change candidate whose pair is rejected.
+        felt = os.path.join(self.tmp, 'felt')
+        with open(os.path.join(felt, '2021.json'), encoding='utf-8') as f:
+            year1 = json.load(f)
+        year1['competitions'][0]['results'].extend([
+            {'personId': 'rej-old', 'name': 'Kari Nordmann', 'club': 'Klub A'},
+            {'personId': 'rej2-old', 'name': 'Per En', 'club': 'Klub C'},
+        ])
+        with open(os.path.join(felt, '2021.json'), 'w', encoding='utf-8') as f:
+            json.dump(year1, f)
+        with open(os.path.join(felt, '2022.json'), encoding='utf-8') as f:
+            year2 = json.load(f)
+        year2['competitions'][0]['results'].extend([
+            {'personId': 'rej-new', 'name': 'Kari Nordmann', 'club': 'Klub A'},
+            {'personId': 'rej2-new', 'name': 'Per To', 'club': 'Klub C'},
+        ])
+        with open(os.path.join(felt, '2022.json'), 'w', encoding='utf-8') as f:
+            json.dump(year2, f)
+        with open(os.path.join(felt, 'birthyears.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'old1': 1980, 'new1': 1980, 'rej-old': 1981,
+                       'rej-new': 1981, 'rej2-old': 1982,
+                       'rej2-new': 1982}, f)
+        with open(self.file_path, 'w', encoding='utf-8') as f:
+            json.dump({'aliases': {},
+                       'rejected': [['rej-old', 'rej-new'],
+                                    ['rej2-old', 'rej2-new']]}, f)
+        rc, out = self.run_main(['--write'])
+        self.assertEqual(rc, 0)
+        # Only the untouched tier-1 pair is added.
+        self.assertEqual(self.read_file()['aliases'], {'old1': 'new1'})
+        self.assertNotIn('Kari', out)
+        self.assertNotIn('Per En', out)
+
+    def test_null_birthyear_persons_skipped_and_counted(self):
+        felt = os.path.join(self.tmp, 'felt')
+        with open(os.path.join(felt, '2021.json'), encoding='utf-8') as f:
+            year1 = json.load(f)
+        year1['competitions'][0]['results'].append(
+            {'personId': 'noby', 'name': 'Sven Svensen', 'club': 'Klub B'})
+        with open(os.path.join(felt, '2021.json'), 'w', encoding='utf-8') as f:
+            json.dump(year1, f)
+        with open(os.path.join(felt, '2022.json'), encoding='utf-8') as f:
+            year2 = json.load(f)
+        year2['competitions'][0]['results'].append(
+            {'personId': 'noby2', 'name': 'Sven Svensen', 'club': 'Klub B'})
+        with open(os.path.join(felt, '2022.json'), 'w', encoding='utf-8') as f:
+            json.dump(year2, f)
+        with open(os.path.join(felt, 'birthyears.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'old1': 1980, 'new1': 1980, 'noby': None,
+                       'noby2': 1985}, f)
+        rc, out = self.run_main(['--write'])
+        self.assertEqual(rc, 0)
+        # No Sven cluster (null birth year never joins) and it is reported.
+        self.assertNotIn('noby', self.read_file()['aliases'])
+        self.assertIn('no birth year: 1', out)
 
 
 if __name__ == '__main__':

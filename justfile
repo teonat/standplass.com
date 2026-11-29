@@ -103,3 +103,13 @@ test-python:
 embed-check:
     @echo "  embed-check: http://localhost:8890  (needs 'just start' on :8800)"
     python3 -m http.server 8890 --directory embed-check
+
+# Person-alias census: full re-census over all year files, merge new
+# tier-1 (certain) cases into public/data/person-aliases.json, print the
+# review list. See .github/scripts/person_aliases.py.
+aliases:
+    python3 .github/scripts/person_aliases.py --write
+
+# Interactive review of the person-alias candidates: y aliases, n rejects.
+aliases-review:
+    python3 .github/scripts/person_aliases.py --review

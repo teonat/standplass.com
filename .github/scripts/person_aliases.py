@@ -36,7 +36,19 @@ never identity, because people legitimately switch clubs):
 - Tier 3 (hand only): name and club both changed.
 """
 
+import glob
+import json
+import os
 import re
+import sys
+
+REPO_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), '..', '..'))
+DEFAULT_DATA_ROOT = os.path.join(REPO_ROOT, 'public', 'data')
+
+# Tier-2 review-list cut per the design: candidates scoring at least
+# this are review material; below is noise.
+REVIEW_SCORE_MIN = 4
 
 
 def normalize_name(name):
@@ -299,3 +311,237 @@ def review_clusters(clusters, registry, existing):
             continue
         out.append({'pids': sorted(pids)})
     return out
+
+
+def build_inputs(data_root):
+    """Read felt+bane year files and birthyears under `data_root`.
+    Returns `(branch_years, birthyears)`; missing branches/files are
+    tolerated (empty). Birth years merge across branches, non-null
+    wins."""
+    branch_years = {}
+    birthyears = {}
+    for branch in ('felt', 'bane'):
+        branch_dir = os.path.join(data_root, branch)
+        if not os.path.isdir(branch_dir):
+            continue
+        years = {}
+        for path in sorted(glob.glob(os.path.join(branch_dir, '20*.json'))):
+            match = re.search(r'(\d{4})\.json$', path)
+            if not match:
+                continue
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
+            years[int(match.group(1))] = data.get('competitions') or []
+        branch_years[branch] = years
+        by_path = os.path.join(branch_dir, 'birthyears.json')
+        if os.path.exists(by_path):
+            with open(by_path, encoding='utf-8') as f:
+                for pid, value in json.load(f).items():
+                    if pid not in birthyears or (
+                            birthyears[pid] is None and value is not None):
+                        birthyears[pid] = value
+    return branch_years, birthyears
+
+
+def run_census(data_root, existing):
+    """Full re-census over all year files under `data_root`. Stateless:
+    detection is recomputed from whatever the files contain, never from
+    a previous run. Returns registry, tier-1 pairs, review clusters,
+    tier-2 candidates, and the null-birth-year skip count."""
+    branch_years, birthyears = build_inputs(data_root)
+    registry = load_registry(branch_years)
+    clusters = cluster_persons(registry, birthyears)
+    tier1_pairs = []
+    for cluster in clusters:
+        if len(cluster) < 2:
+            continue
+        if cluster_rejected(cluster, existing):
+            continue
+        if is_tier1(cluster, registry):
+            tier1_pairs.extend(flatten_cluster(cluster, registry))
+    return {
+        'registry': registry,
+        'tier1_pairs': tier1_pairs,
+        'review': review_clusters(clusters, registry, existing),
+        'tier2': suggest_tier2(registry, birthyears, existing),
+        'null_birthyear': sum(1 for pid in registry
+                              if birthyears.get(pid) is None),
+    }
+
+
+def load_existing(path):
+    """Load the alias file; missing or corrupt file -> empty contents
+    (warn on corrupt)."""
+    if not os.path.exists(path):
+        return {'aliases': {}, 'rejected': []}
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError) as e:
+        print('warning: could not read %s (%s); starting empty'
+              % (path, e), file=sys.stderr)
+        return {'aliases': {}, 'rejected': []}
+    return {
+        'aliases': dict(data.get('aliases') or {}),
+        'rejected': [list(p) for p in data.get('rejected') or []],
+    }
+
+
+def save_aliases(path, contents):
+    """Write compact JSON with sorted keys, atomically (see
+    birthyears.py for the rationale)."""
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({
+                'aliases': {k: contents['aliases'][k]
+                            for k in sorted(contents['aliases'])},
+                'rejected': sorted(sorted(p) for p in contents['rejected']),
+            }, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _display_name(pid, registry):
+    entry = registry.get(pid) or {}
+    names = sorted(entry.get('names') or [])
+    return names[0] if names else pid
+
+
+def _fmt_person(pid, registry):
+    entry = registry.get(pid) or {}
+    years = entry.get('years') or set()
+    if not years:
+        return '%s %s' % (pid[:8], _display_name(pid, registry))
+    span = str(min(years)) if len(years) == 1 else '%d-%d' % (
+        min(years), max(years))
+    clubs = ', '.join(sorted(entry.get('clubs') or [])) or 'ingen klubb'
+    return '%s %s (%s; %s)' % (pid[:8], _display_name(pid, registry),
+                               span, clubs[:60])
+
+
+def _print_report(census, new_keys):
+    registry = census['registry']
+    merges = len(census['tier1_pairs'])
+    print('person-alias census: %d persons, %d tier-1 merge%s, '
+          '%d review cluster%s, %d tier-2 candidate%s'
+          % (len(registry), merges, '' if merges == 1 else 'es',
+             len(census['review']), '' if len(census['review']) == 1 else 's',
+             len(census['tier2']),
+             '' if len(census['tier2']) == 1 else 's'))
+    if census['review']:
+        print('review clusters (same name + birth year):')
+        for item in census['review']:
+            print('  ' + ' <-> '.join(
+                _fmt_person(pid, registry) for pid in item['pids']))
+    if census['tier2']:
+        print('tier-2 candidates (score >= %d):' % REVIEW_SCORE_MIN)
+        for cand in census['tier2']:
+            if cand['score'] < REVIEW_SCORE_MIN:
+                continue
+            print('  %s -> %s  score %d'
+                  % (_fmt_person(cand['old'], registry),
+                     _fmt_person(cand['new'], registry), cand['score']))
+    print('skipped, no birth year: %d' % census['null_birthyear'])
+    if new_keys:
+        print('tier-1 would add %d new alias entr%s'
+              % (len(new_keys), 'y' if len(new_keys) == 1 else 'ies'))
+
+
+def _review_loop(census, existing, path):
+    """Interactive y/n walk over review clusters and tier-2 candidates.
+    y writes the alias, n records the rejected pair; anything else
+    skips. Hand-tuned loop, deliberately not unit-tested."""
+    registry = census['registry']
+    aliases = dict(existing['aliases'])
+    rejected = [list(p) for p in existing['rejected']]
+
+    def apply(pairs):
+        merged = merge_aliases({'aliases': aliases, 'rejected': rejected},
+                               pairs)
+        aliases.clear()
+        aliases.update(merged['aliases'])
+        del rejected[:]
+        rejected.extend(merged['rejected'])
+
+    items = [('cluster', c['pids']) for c in census['review']]
+    items += [('pair', c) for c in census['tier2']
+              if c['score'] >= REVIEW_SCORE_MIN]
+    for kind, item in items:
+        if kind == 'cluster':
+            print('\nsame-name cluster:')
+            print('  ' + '\n  '.join(
+                _fmt_person(pid, registry) for pid in item))
+            pairs = flatten_cluster(item, registry)
+        else:
+            print('\nname-change candidate (score %d):' % item['score'])
+            print('  %s\n  -> %s' % (_fmt_person(item['old'], registry),
+                                    _fmt_person(item['new'], registry)))
+            pairs = [(item['old'], item['new'])]
+        answer = input('same person? [y/n, Enter=skip] ').strip().lower()
+        if answer == 'y':
+            apply(pairs)
+            print('  -> aliased')
+        elif answer == 'n':
+            if kind == 'cluster':
+                ordered = sorted(item, key=lambda p: min(registry[p]['years']))
+                rejected.extend([a, b] for a, b in zip(ordered, ordered[1:]))
+            else:
+                rejected.append([item['old'], item['new']])
+            print('  -> rejected')
+    save_aliases(path, {'aliases': aliases, 'rejected': rejected})
+
+
+def main(argv=None, data_root=None, file_path=None):
+    """CLI entry point. Default: print the census report only.
+    --write also merges tier-1 pairs into the alias file; --review
+    walks the review list interactively. Returns an exit code."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    do_write = '--write' in args
+    do_review = '--review' in args
+    unknown = [a for a in args if a not in ('--write', '--review')]
+    if unknown:
+        print('usage: person_aliases.py [--write] [--review]',
+              file=sys.stderr)
+        print('unknown arguments: %s' % ' '.join(unknown),
+              file=sys.stderr)
+        return 2
+    root = data_root or DEFAULT_DATA_ROOT
+    path = file_path or os.path.join(root, 'person-aliases.json')
+    existing = load_existing(path)
+    census = run_census(root, existing)
+
+    merged = merge_aliases(existing, census['tier1_pairs'])
+    before = existing.get('aliases') or {}
+    new_keys = [k for k in merged['aliases'] if k not in before]
+    _print_report(census, new_keys)
+
+    if do_write:
+        if merged != existing:
+            save_aliases(path, merged)
+        if new_keys:
+            names = []
+            for key in new_keys:
+                name = _display_name(merged['aliases'][key],
+                                     census['registry'])
+                if name not in names:
+                    names.append(name)
+            print('COMMIT: chore(data): person aliases: %d new merge%s (%s)'
+                  % (len(new_keys), '' if len(new_keys) == 1 else 's',
+                     ', '.join(names)))
+        else:
+            print('no new tier-1 merges')
+
+    if do_review:
+        _review_loop(census, existing, path)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
