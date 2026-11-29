@@ -151,6 +151,41 @@ var StandplassEmbed = (function () {
         return SAFE_ID_PREFIX.test(rawIdPrefix) ? rawIdPrefix : view;
     }
 
+    // Where a third-party embed's usage pageview lands in GoatCounter:
+    // /embed/<hostname>/<view>. Null -- never count -- when the page is
+    // not a genuine third-party embed: the site's own domain (its pages
+    // are already pageview-counted by site-chrome.js's script) and local
+    // dev hosts, so the localhost embed-check rig never pollutes real
+    // usage numbers. The hostname is where the page genuinely runs,
+    // which is exactly what the count is meant to record -- knowing who
+    // embeds us, not gating anything on the answer.
+    function countPath(hostname, view) {
+        if (!hostname
+            || hostname === 'standplass.com'
+            || hostname === 'localhost'
+            || hostname === '::1'
+            || /\.localhost$/.test(hostname)
+            || /^127\./.test(hostname)) {
+            return null;
+        }
+        return '/embed/' + hostname + '/' + view;
+    }
+
+    // The attribution link appended to every custom-element embed's
+    // shadow root (never mountDirect -- own pages carry the site chrome
+    // already). Hardcoded to the canonical site rather than SELF_ORIGIN:
+    // the link text says standplass.com, so it must lead there even
+    // when this file is served from a fork or a local rig. A known view
+    // deep-links to that view's page; anything else links to the
+    // homepage, with the raw attribute value never interpolated into
+    // the markup (it is host-supplied text -- see esc()'s rationale).
+    function footerMarkup(view) {
+        var href = Object.prototype.hasOwnProperty.call(VIEWS, view)
+            ? 'https://standplass.com/' + view
+            : 'https://standplass.com';
+        return '<a class="sp-embed-footer" href="' + href + '" target="_blank" rel="noopener">Powered by standplass.com</a>';
+    }
+
     // Everything stevner-page.js needs, loaded once at runtime by whichever
     // adapter mounts first (mountDirect or the custom element) -- these load
     // in parallel, since none of them reference each other at top-level
@@ -426,7 +461,7 @@ var StandplassEmbed = (function () {
         customElements.define('standplass-results', StandplassResultsElement);
     }
 
-    return { VIEWS: VIEWS, buildMarkup: buildMarkup, esc: esc, safeIdPrefix: safeIdPrefix, mountDirect: mountDirect };
+    return { VIEWS: VIEWS, buildMarkup: buildMarkup, esc: esc, safeIdPrefix: safeIdPrefix, mountDirect: mountDirect, countPath: countPath, footerMarkup: footerMarkup };
 })();
 
 if (typeof module !== 'undefined' && module.exports) {
