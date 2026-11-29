@@ -1306,4 +1306,28 @@ assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
         'club sort desc: Klubb C renders first, A & B second');
 })();
 
+// ── Source-scan pins: the gold card's DOM wiring ──────────────────────
+// renderToplists is DOM code (manual QA territory), so its wiring is
+// pinned by source text (the embed.js precedent): the gold card renders
+// through goldRowsByClub with the year+program-filtered mestere
+// indexes, and the retired yoy card is fully gone.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+    var renderIdx = src.indexOf('function renderToplists');
+    assert.ok(renderIdx !== -1, 'renderToplists exists');
+    assert.ok(src.indexOf('StandplassMestereData.goldRowsByClub', renderIdx) !== -1,
+        'renderToplists builds the gold card through goldRowsByClub');
+    assert.ok(src.indexOf("toplistCard('toplist-mesterskap'", renderIdx) !== -1,
+        'the gold card renders via toplistCard');
+    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1,
+        'the gold card slices mestereIndexes by year + program');
+    assert.ok(src.indexOf('toplist-yoy') === -1,
+        'the retired størst-økning card is fully gone');
+    assert.ok(src.indexOf("Ingen mesterskapsgull i '") !== -1,
+        'empty scope renders the message-only card');
+})();
+
 console.log('club-stats.test.js: all tests passed');
