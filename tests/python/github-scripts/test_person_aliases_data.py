@@ -37,6 +37,17 @@ class PersonAliasesDataTest(unittest.TestCase):
                 old, new,
                 'alias entry maps %r to itself' % old)
 
+    def test_file_is_transitively_closed(self):
+        # The runtime's single-hop guarantee (person-aliases.js) rests
+        # on this: no alias target may itself be an alias key. A chain
+        # like {a: b, b: c} would split the person into disagreeing ID
+        # sets at runtime. The generator maintains the invariant on
+        # every write; this pin catches hand edits before they merge.
+        aliases = self.data['aliases']
+        self.assertTrue(
+            set(aliases.values()).isdisjoint(aliases),
+            'alias file contains a chain: some target is itself a key')
+
     def test_ids_are_uuid_shaped(self):
         for old, new in self.data['aliases'].items():
             for pid in (old, new):

@@ -30,13 +30,15 @@ from person_aliases import (
     load_registry,
     main,
     merge_aliases,
+    rejected_touched_clusters,
     review_clusters,
     score_candidate,
     suggest_tier2,
 )
 
 
-def reg_entry(names, club_years, rows, branches=('felt',), regions=('r1',)):
+def reg_entry(names, club_years, rows, branches=('felt',), regions=('r1',),
+              comps=()):
     """Build one registry entry; club_years maps club -> [years]."""
     years = set()
     for ys in club_years.values():
@@ -49,6 +51,7 @@ def reg_entry(names, club_years, rows, branches=('felt',), regions=('r1',)):
         'branches': set(branches),
         'regions': set(regions),
         'club_years': {c: set(ys) for c, ys in club_years.items()},
+        'comps': set(comps),
     }
 
 
@@ -101,6 +104,17 @@ class ClusterPersonsTest(unittest.TestCase):
         self.assertIn(frozenset(['c']), clusters)   # birth year differs
         self.assertIn(frozenset(['d']), clusters)   # null birth year
         self.assertIn(frozenset(['e']), clusters)   # absent birth year
+
+    def test_empty_names_never_join(self):
+        # Rows without a name must not union nameless strangers who
+        # happen to share a birth year — an empty name is not a name.
+        reg = {
+            'a': reg_entry([''], {'K': [2021]}, 1),
+            'b': reg_entry([''], {'K': [2022]}, 1),
+        }
+        clusters = {frozenset(c) for c in cluster_persons(reg, {'a': 1980, 'b': 1980})}
+        self.assertIn(frozenset(['a']), clusters)
+        self.assertIn(frozenset(['b']), clusters)
 
 
 class Tier1Test(unittest.TestCase):
@@ -339,6 +353,48 @@ class ReviewClustersTest(unittest.TestCase):
         self.assertEqual(out, [])
 
 
+class RejectedTouchedClustersTest(unittest.TestCase):
+    def reg(self):
+        return {
+            'a': reg_entry(['Kari Nordmann'], {'K': [2021]}, 1),
+            'b': reg_entry(['Kari Nordmann'], {'K': [2022]}, 1),
+            'c': reg_entry(['Kari Nordmann'], {'K': [2023]}, 1),
+            'plain1': reg_entry(['Ola'], {'K': [2021]}, 1),
+            'plain2': reg_entry(['Ola'], {'K': [2021, 2022]}, 1),
+        }
+
+    def test_new_pairing_in_rejected_touched_cluster_surfaces(self):
+        # (a, b) rejected; a NEW id c later joins the same-name cluster.
+        # The un-rejected pairings (a, c) / (b, c) must be visible for
+        # a hand check — nothing else lists them.
+        existing = {'aliases': {}, 'rejected': [['a', 'b']]}
+        out = rejected_touched_clusters([['a', 'b', 'c']], self.reg(),
+                                        existing)
+        self.assertEqual([item['pids'] for item in out], [['a', 'b', 'c']])
+
+    def test_fully_rejected_pair_not_relisted(self):
+        # A 2-id cluster whose only pairing is the rejected one has no
+        # open pairing — the rejection stands, no nagging.
+        existing = {'aliases': {}, 'rejected': [['a', 'b']]}
+        out = rejected_touched_clusters([['a', 'b']], self.reg(), existing)
+        self.assertEqual(out, [])
+
+    def test_alias_resolved_cluster_not_relisted(self):
+        # Hand-confirmed despite the rejection: every pairing is either
+        # rejected or aliased to the same head — nothing open.
+        existing = {'aliases': {'a': 'c', 'b': 'c'},
+                    'rejected': [['a', 'b']]}
+        out = rejected_touched_clusters([['a', 'b', 'c']], self.reg(),
+                                        existing)
+        self.assertEqual(out, [])
+
+    def test_non_rejected_clusters_excluded(self):
+        existing = {'aliases': {}, 'rejected': [['a', 'b']]}
+        out = rejected_touched_clusters([['a', 'b', 'c'], ['plain1', 'plain2']],
+                                        self.reg(), existing)
+        self.assertEqual([item['pids'] for item in out], [['a', 'b', 'c']])
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -459,6 +515,94 @@ class CliTest(unittest.TestCase):
         # No Sven cluster (null birth year never joins) and it is reported.
         self.assertNotIn('noby', self.read_file()['aliases'])
         self.assertIn('no birth year: 1', out)
+
+    def test_corrupt_file_refuses_write_but_reports(self):
+        corrupt = '{not json at all'
+        with open(self.file_path, 'w', encoding='utf-8') as f:
+            f.write(corrupt)
+        rc, out = self.run_main(['--write'])
+        # Nonzero exit, and the hand-maintained file is not overwritten.
+        self.assertNotEqual(rc, 0)
+        with open(self.file_path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), corrupt)
+        # Report-only still works (census against an empty state).
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 0)
+        self.assertIn('tier-1 merge', out)
+
+    def test_write_and_review_in_one_invocation_keeps_write(self):
+        # The natural full-maintenance run: tier-1 lands first, then the
+        # review walk must start from the POST-write state — not revert
+        # the file to the pre-write state when the list is empty.
+        rc, out = self.run_main(['--write', '--review'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read_file()['aliases'], {'old1': 'new1'})
+
+    def test_rejected_touched_cluster_reported_for_hand_check(self):
+        felt = os.path.join(self.tmp, 'felt')
+        with open(os.path.join(felt, '2023.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2023, 'competitions': [
+                {'regionOrganizationId': 'r1', 'results': [
+                    {'personId': 'third', 'name': 'Kari Nordmann',
+                     'club': 'Klub A'},
+                ]}]}, f)
+        with open(os.path.join(felt, 'birthyears.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'old1': 1980, 'new1': 1980, 'rej-a': 1981,
+                       'rej-b': 1981, 'third': 1981}, f)
+        with open(os.path.join(felt, '2021.json'), encoding='utf-8') as f:
+            year1 = json.load(f)
+        year1['competitions'][0]['results'].append(
+            {'personId': 'rej-a', 'name': 'Kari Nordmann', 'club': 'Klub A'})
+        with open(os.path.join(felt, '2021.json'), 'w', encoding='utf-8') as f:
+            json.dump(year1, f)
+        with open(os.path.join(felt, '2022.json'), encoding='utf-8') as f:
+            year2 = json.load(f)
+        year2['competitions'][0]['results'].append(
+            {'personId': 'rej-b', 'name': 'Kari Nordmann', 'club': 'Klub A'})
+        with open(os.path.join(felt, '2022.json'), 'w', encoding='utf-8') as f:
+            json.dump(year2, f)
+        with open(self.file_path, 'w', encoding='utf-8') as f:
+            json.dump({'aliases': {}, 'rejected': [['rej-a', 'rej-b']]}, f)
+        rc, out = self.run_main(['--write'])
+        self.assertEqual(rc, 0)
+        # The new pairing (rej-b <-> third) is visible for a hand check
+        # even though the cluster is rejected-touched — and nothing
+        # from it is auto-applied.
+        self.assertIn('rejected-touched', out)
+        self.assertIn('Kari Nordmann', out)
+        self.assertNotIn('rej-a', self.read_file()['aliases'])
+        self.assertNotIn('rej-b', self.read_file()['aliases'])
+        self.assertNotIn('third', self.read_file()['aliases'])
+
+    def test_review_evidence_carries_decision_facts(self):
+        # The y/n walk must be self-sufficient: full id, birth year,
+        # explicit years, row count, clubs — and shared comps, the
+        # strongest namesake signal (both ids in one stevne).
+        felt = os.path.join(self.tmp, 'felt')
+        with open(os.path.join(felt, '2021.json'), encoding='utf-8') as f:
+            year1 = json.load(f)
+        year1['competitions'][0]['results'].append(
+            {'personId': 'change-old', 'name': 'Per En', 'club': 'Klub A'})
+        with open(os.path.join(felt, '2021.json'), 'w', encoding='utf-8') as f:
+            json.dump(year1, f)
+        with open(os.path.join(felt, '2022.json'), encoding='utf-8') as f:
+            year2 = json.load(f)
+        year2['competitions'][0]['results'].append(
+            {'personId': 'change-new', 'name': 'Per To', 'club': 'Klub A'})
+        with open(os.path.join(felt, '2022.json'), 'w', encoding='utf-8') as f:
+            json.dump(year2, f)
+        with open(os.path.join(felt, 'birthyears.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'old1': 1980, 'new1': 1980, 'change-old': 1975,
+                       'change-new': 1975}, f)
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 0)
+        self.assertIn('change-old', out)          # full id, copy-pasteable
+        self.assertIn('f. 1975', out)            # birth year
+        self.assertIn('rader:', out)              # row count
+        self.assertIn('felles stevner: 0', out)  # no shared comps here
 
 
 if __name__ == '__main__':

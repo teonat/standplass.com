@@ -70,6 +70,7 @@ def load_registry(branch_years):
         for year, comps in (years or {}).items():
             for comp in comps or []:
                 region = comp.get('regionOrganizationId')
+                comp_id = comp.get('id')
                 for row in comp.get('results') or []:
                     pid = row.get('personId')
                     if not pid:
@@ -77,7 +78,7 @@ def load_registry(branch_years):
                     entry = registry.setdefault(pid, {
                         'names': set(), 'clubs': set(), 'years': set(),
                         'rows': 0, 'branches': set(), 'regions': set(),
-                        'club_years': {},
+                        'club_years': {}, 'comps': set(),
                     })
                     entry['names'].add(row.get('name') or '')
                     club = row.get('club')
@@ -86,6 +87,8 @@ def load_registry(branch_years):
                         entry['club_years'].setdefault(club, set()).add(year)
                     if region:
                         entry['regions'].add(region)
+                    if comp_id:
+                        entry['comps'].add(comp_id)
                     entry['years'].add(year)
                     entry['branches'].add(branch)
                     entry['rows'] += 1
@@ -111,7 +114,10 @@ def cluster_persons(registry, birthyears):
         if birth_year is None:
             continue
         for name in entry['names']:
-            keymap.setdefault((normalize_name(name), birth_year), []).append(pid)
+            normalized = normalize_name(name)
+            if not normalized:
+                continue  # an empty name is not a name — never a join key
+            keymap.setdefault((normalized, birth_year), []).append(pid)
     for pids in keymap.values():
         for pid in pids[1:]:
             root_a, root_b = find(pids[0]), find(pid)
@@ -313,6 +319,42 @@ def review_clusters(clusters, registry, existing):
     return out
 
 
+def rejected_touched_clusters(clusters, registry, existing):
+    """Same-name clusters containing a rejected pair that ALSO have a
+    pairing the rejection does not cover — a new id joined after the
+    ruling, and neither tier-1 (rejected-touched never auto-applies)
+    nor the review lists surface it anywhere else. These land in the
+    report as hand-check items; a cluster whose every pairing is
+    rejected or already aliased is not relisted (the ruling stands)."""
+    existing = existing or {}
+    aliases = existing.get('aliases') or {}
+    rejected_keys = {frozenset(pair)
+                     for pair in existing.get('rejected') or []
+                     if len(pair) == 2}
+    out = []
+    for pids in clusters or []:
+        if len(pids) < 2:
+            continue
+        if not cluster_rejected(pids, existing):
+            continue
+        members = list(pids)
+        has_open_pair = False
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                pair = frozenset((a, b))
+                if pair in rejected_keys:
+                    continue
+                if _resolve_head(a, aliases) == _resolve_head(b, aliases):
+                    continue  # already aliased to the same head
+                has_open_pair = True
+                break
+            if has_open_pair:
+                break
+        if has_open_pair:
+            out.append({'pids': sorted(pids)})
+    return out
+
+
 def build_inputs(data_root):
     """Read felt+bane year files and birthyears under `data_root`.
     Returns `(branch_years, birthyears)`; missing branches/files are
@@ -346,8 +388,9 @@ def build_inputs(data_root):
 def run_census(data_root, existing):
     """Full re-census over all year files under `data_root`. Stateless:
     detection is recomputed from whatever the files contain, never from
-    a previous run. Returns registry, tier-1 pairs, review clusters,
-    tier-2 candidates, and the null-birth-year skip count."""
+    a previous run. Returns registry, birth years, tier-1 pairs, review
+    clusters, rejected-touched hand-check clusters, tier-2 candidates,
+    and the null-birth-year skip count."""
     branch_years, birthyears = build_inputs(data_root)
     registry = load_registry(branch_years)
     clusters = cluster_persons(registry, birthyears)
@@ -361,8 +404,11 @@ def run_census(data_root, existing):
             tier1_pairs.extend(flatten_cluster(cluster, registry))
     return {
         'registry': registry,
+        'birthyears': birthyears,
         'tier1_pairs': tier1_pairs,
         'review': review_clusters(clusters, registry, existing),
+        'rejected_touched': rejected_touched_clusters(clusters, registry,
+                                                      existing),
         'tier2': suggest_tier2(registry, birthyears, existing),
         'null_birthyear': sum(1 for pid in registry
                               if birthyears.get(pid) is None),
@@ -370,17 +416,20 @@ def run_census(data_root, existing):
 
 
 def load_existing(path):
-    """Load the alias file; missing or corrupt file -> empty contents
-    (warn on corrupt)."""
+    """Load the alias file; a missing file -> empty contents. A corrupt
+    file -> None: the caller must refuse to write rather than rebuild
+    from scratch — the file is hand-maintained (birthyears.json
+    precedent), and a silent rebuild would discard hand rulings and
+    re-apply rejected pairs."""
     if not os.path.exists(path):
         return {'aliases': {}, 'rejected': []}
     try:
         with open(path, encoding='utf-8') as f:
             data = json.load(f)
     except (json.JSONDecodeError, OSError) as e:
-        print('warning: could not read %s (%s); starting empty'
-              % (path, e), file=sys.stderr)
-        return {'aliases': {}, 'rejected': []}
+        print('warning: could not read %s (%s)' % (path, e),
+              file=sys.stderr)
+        return None
     return {
         'aliases': dict(data.get('aliases') or {}),
         'rejected': [list(p) for p in data.get('rejected') or []],
@@ -414,20 +463,39 @@ def _display_name(pid, registry):
     return names[0] if names else pid
 
 
-def _fmt_person(pid, registry):
+def _fmt_years(years):
+    ordered = sorted(years or [])
+    return ','.join(str(y) for y in ordered) if ordered else 'ingen'
+
+
+def _fmt_person(pid, registry, birthyears):
+    """One review-evidence line: everything needed to rule y/n without
+    leaving the terminal — full id (copy-pasteable for the person modal
+    or a data grep), name, birth year, active years (explicit list, so
+    gaps and same-year activity are visible), row count, clubs."""
     entry = registry.get(pid) or {}
-    years = entry.get('years') or set()
-    if not years:
-        return '%s %s' % (pid[:8], _display_name(pid, registry))
-    span = str(min(years)) if len(years) == 1 else '%d-%d' % (
-        min(years), max(years))
+    birth = (birthyears or {}).get(pid)
+    birth_txt = 'f. %s' % birth if birth is not None else 'f. ?'
     clubs = ', '.join(sorted(entry.get('clubs') or [])) or 'ingen klubb'
-    return '%s %s (%s; %s)' % (pid[:8], _display_name(pid, registry),
-                               span, clubs[:60])
+    return '%s %s (%s; år %s; rader: %d; %s)' % (
+        pid, _display_name(pid, registry), birth_txt,
+        _fmt_years(entry.get('years')), entry.get('rows') or 0, clubs[:60])
+
+
+def _shared_comps_count(pids, registry):
+    """Competitions appearing under two or more of the ids — the
+    strongest namesake signal: a merge keeps history on the old id, it
+    does not register the same human in a stevne twice."""
+    seen = {}
+    for pid in pids:
+        for comp_id in (registry.get(pid) or {}).get('comps') or ():
+            seen[comp_id] = seen.get(comp_id, 0) + 1
+    return sum(1 for count in seen.values() if count > 1)
 
 
 def _print_report(census, new_keys):
     registry = census['registry']
+    birthyears = census.get('birthyears') or {}
     merges = len(census['tier1_pairs'])
     print('person-alias census: %d persons, %d tier-1 merge%s, '
           '%d review cluster%s, %d tier-2 candidate%s'
@@ -438,20 +506,34 @@ def _print_report(census, new_keys):
     if census['review']:
         print('review clusters (same name + birth year):')
         for item in census['review']:
-            print('  ' + ' <-> '.join(
-                _fmt_person(pid, registry) for pid in item['pids']))
+            _print_group(item['pids'], registry, birthyears)
+    if census.get('rejected_touched'):
+        print('rejected-touched clusters (hand check — a new pairing the '
+              'rejections do not cover):')
+        for item in census['rejected_touched']:
+            _print_group(item['pids'], registry, birthyears)
     if census['tier2']:
         print('tier-2 candidates (score >= %d):' % REVIEW_SCORE_MIN)
         for cand in census['tier2']:
             if cand['score'] < REVIEW_SCORE_MIN:
                 continue
-            print('  %s -> %s  score %d'
-                  % (_fmt_person(cand['old'], registry),
-                     _fmt_person(cand['new'], registry), cand['score']))
+            print('  %s' % _fmt_person(cand['old'], registry, birthyears))
+            print('   -> %s  score %d' % (
+                _fmt_person(cand['new'], registry, birthyears),
+                cand['score']))
+            print('  felles stevner: %d'
+                  % _shared_comps_count([cand['old'], cand['new']],
+                                        registry))
     print('skipped, no birth year: %d' % census['null_birthyear'])
     if new_keys:
         print('tier-1 would add %d new alias entr%s'
               % (len(new_keys), 'y' if len(new_keys) == 1 else 'ies'))
+
+
+def _print_group(pids, registry, birthyears):
+    for pid in sorted(pids):
+        print('  %s' % _fmt_person(pid, registry, birthyears))
+    print('  felles stevner: %d' % _shared_comps_count(pids, registry))
 
 
 def _review_loop(census, existing, path):
@@ -459,6 +541,7 @@ def _review_loop(census, existing, path):
     y writes the alias, n records the rejected pair; anything else
     skips. Hand-tuned loop, deliberately not unit-tested."""
     registry = census['registry']
+    birthyears = census.get('birthyears') or {}
     aliases = dict(existing['aliases'])
     rejected = [list(p) for p in existing['rejected']]
 
@@ -476,13 +559,14 @@ def _review_loop(census, existing, path):
     for kind, item in items:
         if kind == 'cluster':
             print('\nsame-name cluster:')
-            print('  ' + '\n  '.join(
-                _fmt_person(pid, registry) for pid in item))
+            _print_group(item, registry, birthyears)
             pairs = flatten_cluster(item, registry)
         else:
             print('\nname-change candidate (score %d):' % item['score'])
-            print('  %s\n  -> %s' % (_fmt_person(item['old'], registry),
-                                    _fmt_person(item['new'], registry)))
+            print('  %s' % _fmt_person(item['old'], registry, birthyears))
+            print('  -> %s' % _fmt_person(item['new'], registry, birthyears))
+            print('  felles stevner: %d'
+                  % _shared_comps_count([item['old'], item['new']], registry))
             pairs = [(item['old'], item['new'])]
         answer = input('same person? [y/n, Enter=skip] ').strip().lower()
         if answer == 'y':
@@ -515,6 +599,15 @@ def main(argv=None, data_root=None, file_path=None):
     root = data_root or DEFAULT_DATA_ROOT
     path = file_path or os.path.join(root, 'person-aliases.json')
     existing = load_existing(path)
+    if existing is None:
+        # Corrupt hand-maintained file: never rebuild from scratch (the
+        # file's rejections and hand aliases would be lost, and tier-1
+        # would re-apply rejected pairs). Report-only still works.
+        print('error: %s is corrupt — refusing to write; fix by hand'
+              % path, file=sys.stderr)
+        if do_write or do_review:
+            return 1
+        existing = {'aliases': {}, 'rejected': []}
     census = run_census(root, existing)
 
     merged = merge_aliases(existing, census['tier1_pairs'])
@@ -539,7 +632,9 @@ def main(argv=None, data_root=None, file_path=None):
             print('no new tier-1 merges')
 
     if do_review:
-        _review_loop(census, existing, path)
+        # Start from the POST-write state: --write --review in one
+        # invocation must not revert the just-written tier-1 pairs.
+        _review_loop(census, merged if do_write else existing, path)
     return 0
 
 
