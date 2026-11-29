@@ -704,25 +704,28 @@ var StandplassPersonModalController = (function () {
 
             Promise.all(selectedYears.map(loadYearIfNeeded)).then(function () {
                 if (mySeq !== personOpenSeq) { return; }
-                // Header name: the canonical id's name from its own
-                // entries, falling back to any entry's name (an
-                // old-id-only year carries the historical name), then
-                // to the opener's label.
-                var resolvedName = personName;
+                // Header name, by precedence: the canonical id's own
+                // entry name (newest loaded year first — the person's
+                // current name), then any entry's name (an old-id-only
+                // deep-linked year carries the historical name), then
+                // the opener's label. Entry.personId is what makes
+                // the first step work — every fetchEntriesForYear
+                // mapping carries it (pinned in person-modal.test.js).
+                var canonicalName = null;
                 var fallbackName = null;
-                for (var i = 0; i < selectedYears.length && !resolvedName; i++) {
-                    var entries = entriesByYear[selectedYears[i]] || [];
+                var nameYears = selectedYears.slice().sort(function (a, b) { return b - a; });
+                for (var i = 0; i < nameYears.length && !(canonicalName && fallbackName); i++) {
+                    var entries = entriesByYear[nameYears[i]] || [];
                     for (var j = 0; j < entries.length; j++) {
-                        if (entries[j].personId === personId) {
-                            resolvedName = entries[j].name;
-                            break;
-                        }
-                        if (!fallbackName && entries[j].name) {
+                        if (!entries[j]) { continue; }
+                        if (!canonicalName && entries[j].personId === personId) {
+                            canonicalName = entries[j].name;
+                        } else if (!fallbackName && entries[j].name) {
                             fallbackName = entries[j].name;
                         }
                     }
                 }
-                resolvedName = resolvedName || fallbackName;
+                var resolvedName = canonicalName || fallbackName || personName;
                 // initialDisc applies on direct opens even when open()
                 // passed a metric-only urlFilters (an entry point's chart
                 // request); a p_disc deep link is the only override.

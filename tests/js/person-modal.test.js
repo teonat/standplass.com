@@ -339,6 +339,25 @@ assert.ok(html.indexOf('Grovfelt') !== -1 && html.indexOf('Fellesfelt') !== -1, 
     assert.strictEqual(StandplassPersonModal.findNearestPoint([], 10, 10, 16), -1, 'no dots resolves to nothing');
 })();
 
+// --- entry sources carry personId (merged-account name preference) -----
+// The controller's header-name preference compares entry.personId
+// against the resolved canonical id; every fetchEntriesForYear mapping
+// must therefore include personId, or the preference silently degrades
+// to the first entry's name. Source-scan pin (the embed.js precedent):
+// DOM-adjacent page wiring verified by its source text.
+var fs = require('node:fs');
+var path = require('node:path');
+['stevner-page.js', 'klubb-page.js', 'club-stats-page.js',
+    'mesterskap-page.js', 'nasjonalt-page.js'].forEach(function (f) {
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js', f), 'utf8');
+    var at = src.indexOf('fetchEntriesForYear');
+    assert.ok(at !== -1, f + ' has a fetchEntriesForYear');
+    assert.ok(src.indexOf('personId: r.personId', at) !== -1,
+        f + ': fetchEntriesForYear entries must carry personId ' +
+        '(the person-modal header prefers the canonical era\'s name)');
+});
+
 console.log('person-modal.test.js: all assertions passed');
 
 // ── resultsTableColumns: the shared-base spec for the modal's table ────
