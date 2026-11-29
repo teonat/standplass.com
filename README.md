@@ -56,10 +56,15 @@ generates this snippet, carrying over your current `klubb`, `club` and
 
 Every embed also does two things on its own, neither configurable: it
 reports the hosting page's hostname and the view shown — nothing else —
-to standplass.com's privacy-friendly analytics, and it displays a small
-"Powered by standplass.com" link under the results. There is no
-registration, account or approval step; embedding the element is the
-whole agreement.
+to [GoatCounter](https://www.goatcounter.com), and it displays a small
+"Powered by standplass.com" link under the results.
+
+GoatCounter is the open-source, privacy-friendly web statistics
+service standplass.com itself uses — no cookies, no personal
+information. The beacon serves one purpose: seeing which sites use
+the embeds, and which views they show. There is no registration,
+account or approval step; embedding the element is the whole
+agreement.
 
 The remaining pages (klubb, nasjonalt, norgesfelt, klubbstatistikk,
 mesterskap) are standalone-only for now; making them embeddable is
