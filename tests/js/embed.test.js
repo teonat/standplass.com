@@ -110,6 +110,8 @@ assert.ok(embedSource.indexOf('https://standplass.goatcounter.com/count') !== -1
     'the beacon targets the GoatCounter count endpoint');
 assert.ok(embedSource.indexOf('new Image()') !== -1,
     'the beacon is an Image() fire-and-forget request');
+assert.ok(embedSource.indexOf("'&r=' + encodeURIComponent(window.location.origin)") !== -1,
+    'the beacon passes the embedding page\'s origin as r= — GoatCounter\'s /count reads the referrer from the r param only, never the Referer header');
 var appendFooterIdx = embedSource.indexOf('function appendFooter');
 assert.ok(appendFooterIdx !== -1, 'appendFooter exists (footer wiring)');
 assert.ok(embedSource.indexOf('window.location.hostname === \'standplass.com\'', appendFooterIdx) !== -1,

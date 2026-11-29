@@ -397,9 +397,17 @@ var StandplassEmbed = (function () {
                 if (beaconPath && !countedEmbedViews[view]) {
                     countedEmbedViews[view] = true;
                     var img = new Image();
+                    // referrerPolicy origin-only AND an explicit r= param:
+                    // GoatCounter's /count reads the referrer from the
+                    // query param only and ignores the Referer header, so
+                    // without r= the hit would land with no referrer at
+                    // all. The origin (scheme + host) is all the referrer
+                    // column should ever show -- same hostname-only stance
+                    // as the path itself.
                     img.referrerPolicy = 'origin';
                     img.src = 'https://standplass.goatcounter.com/count?p=' + encodeURIComponent(beaconPath)
-                        + '&t=' + encodeURIComponent('Embed: ' + view);
+                        + '&t=' + encodeURIComponent('Embed: ' + view)
+                        + '&r=' + encodeURIComponent(window.location.origin);
                 }
 
                 // A host-supplied id="" flows straight into buildMarkup's
