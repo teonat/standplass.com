@@ -121,6 +121,18 @@ var StandplassClubStats = (function () {
         return 'felt og bane';
     }
 
+    // Chart series selection: each series object carries a branch tag
+    // ('felt' | 'bane'); the program filter picks its family — 'alle'
+    // keeps both. Selecting by tag (not array position) keeps the
+    // choice independent of series order.
+    function seriesForProgram(series, program) {
+        series = series || [];
+        if (program === 'felt' || program === 'bane') {
+            return series.filter(function (s) { return s.branch === program; });
+        }
+        return series;
+    }
+
     function renderMetricToggleHtml(activeMetric) {
         return '<div class="program-toggle" role="group" aria-label="Vis i graf">'
             + CLUB_CHART_METRICS.map(function (m) {
@@ -1258,12 +1270,12 @@ var StandplassClubStats = (function () {
             var data = getAgeSeriesData(scopeClub);
             return {
                 avg: [
-                    { label: 'Felt', color: 'var(--brand-accent)', points: data.felt.avg },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: data.bane.avg }
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: data.felt.avg },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: data.bane.avg }
                 ],
                 median: [
-                    { label: 'Felt', color: 'var(--brand-accent)', points: data.felt.median },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: data.bane.median }
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: data.felt.median },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: data.bane.median }
                 ]
             };
         }
@@ -1271,9 +1283,7 @@ var StandplassClubStats = (function () {
         // The charts react to the alle/felt/bane program filter like every
         // other section on the page: 'alle' shows both family series.
         function visibleSeries(series) {
-            if (activeProgram === 'felt') { return series.slice(0, 1); }
-            if (activeProgram === 'bane') { return series.slice(1); }
-            return series;
+            return seriesForProgram(series, activeProgram);
         }
         var activeYear = isNaN(yearParam) ? CURRENT_YEAR : yearParam;
 
@@ -1673,13 +1683,13 @@ var StandplassClubStats = (function () {
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltStarts },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneStarts }]),
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
                     { title: 'Totalt antall starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltShooters },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneShooters }]),
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
                     { title: 'Totalt antall skyttere per år: ' + chartProgramLabel(activeProgram) });
             }
             return '<section class="ranking-card club-stats-section club-stats-overview" data-club-chart-section>'
@@ -1715,13 +1725,13 @@ var StandplassClubStats = (function () {
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltStarts },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneStarts }]),
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
                     { title: 'Starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltShooters },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneShooters }]),
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
                     { title: 'Unike skyttere per år: ' + chartProgramLabel(activeProgram) });
             }
 
@@ -2414,6 +2424,7 @@ var StandplassClubStats = (function () {
         formatAgeValue: formatAgeValue,
         normalizeClubChartMetric: normalizeClubChartMetric,
         chartProgramLabel: chartProgramLabel,
+        seriesForProgram: seriesForProgram,
         renderMetricToggleHtml: renderMetricToggleHtml,
         createAgeSeriesCache: createAgeSeriesCache,
         renderLineChart: renderLineChart,

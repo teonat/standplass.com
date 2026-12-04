@@ -1163,6 +1163,28 @@ assert.strictEqual(CS.chartProgramLabel('alle'), 'felt og bane');
 assert.strictEqual(CS.chartProgramLabel('felt'), 'felt');
 assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
 
+// seriesForProgram: chart series are selected by their branch tag, not
+// array position — 'alle' keeps both, felt/bane picks its family from
+// any series order.
+(function () {
+    var baneFirst = [
+        { label: 'Bane', branch: 'bane' },
+        { label: 'Felt', branch: 'felt' }
+    ];
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'alle'), baneFirst,
+        "'alle' keeps both series");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'felt'),
+        [{ label: 'Felt', branch: 'felt' }],
+        "'felt' picks the felt series by tag, even from a bane-first array");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'bane'),
+        [{ label: 'Bane', branch: 'bane' }],
+        "'bane' picks the bane series by tag");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'garbage'), baneFirst,
+        'unknown program falls back to both series');
+    assert.deepStrictEqual(CS.seriesForProgram(null, 'felt'), [],
+        'null series → empty selection');
+})();
+
 (function () {
     var html = CS.renderMetricToggleHtml('starts');
     assert.ok(html.indexOf('club-metric-toggle') !== -1, 'toggle buttons carry the class');
