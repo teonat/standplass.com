@@ -409,6 +409,28 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     assert.ok(baneLy > colY, 'other series labels below the shared point');
 })();
 
+// Below-dot labels stay clear of the x-axis year ticks: the plot bottom
+// is H − PB (132) and the year text sits ~12px lower, so a below-label
+// must never pass H − PB − 2 (130) — a dot near the axis would otherwise
+// put its label on top of the year text.
+(function () {
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 20 }, { year: 2022, value: 20 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
+    ], { title: 'Axis clamp' });
+    var belowLabels = [];
+    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+        if (/fill="var\(--chart-blue\)"/.test(m)) {
+            belowLabels.push(Number(/ y="([0-9.]+)"/.exec(m)[1]));
+        }
+    });
+    assert.ok(belowLabels.length >= 2, 'lower series labels found');
+    var H = 160, PB = 28;
+    belowLabels.forEach(function (y) {
+        assert.ok(y <= H - PB - 2, 'below-label stays above the axis (y ' + y + ' ≤ ' + (H - PB - 2) + ')');
+    });
+})();
+
 // Single series with < 2 points → message
 var shortSeries = [{ label: 'Felt', color: 'red', points: [{ year: 2025, value: 5 }] }];
 assert.ok(CS.renderMultiSeriesChart(shortSeries).indexOf('Ikke nok data') !== -1, 'short series → message');
@@ -1134,6 +1156,34 @@ assert.strictEqual(CS.normalizeClubChartMetric('age'), 'shooters', 'pre-split ag
 assert.strictEqual(CS.normalizeClubChartMetric('shooters'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric('garbage'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
+
+// chartProgramLabel: the chart titles' program suffix follows the
+// page's program filter.
+assert.strictEqual(CS.chartProgramLabel('alle'), 'felt og bane');
+assert.strictEqual(CS.chartProgramLabel('felt'), 'felt');
+assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
+
+// seriesForProgram: chart series are selected by their branch tag, not
+// array position — 'alle' keeps both, felt/bane picks its family from
+// any series order.
+(function () {
+    var baneFirst = [
+        { label: 'Bane', branch: 'bane' },
+        { label: 'Felt', branch: 'felt' }
+    ];
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'alle'), baneFirst,
+        "'alle' keeps both series");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'felt'),
+        [{ label: 'Felt', branch: 'felt' }],
+        "'felt' picks the felt series by tag, even from a bane-first array");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'bane'),
+        [{ label: 'Bane', branch: 'bane' }],
+        "'bane' picks the bane series by tag");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'garbage'), baneFirst,
+        'unknown program falls back to both series');
+    assert.deepStrictEqual(CS.seriesForProgram(null, 'felt'), [],
+        'null series → empty selection');
+})();
 
 (function () {
     var html = CS.renderMetricToggleHtml('starts');
