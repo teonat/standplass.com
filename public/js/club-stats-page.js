@@ -54,12 +54,29 @@ var StandplassClubStats = (function () {
     // rowsByYear: [{ year, rows }] — rows in scope (national or one
     // club). Per year: unique personIds, age = year − birthYear, null or
     // absent birth year excluded, ages below the shooter's floor
-    // excluded. Returns [{ year, count, avg, median }] — avg rounded to
+    // excluded. idSet (optional): personId → the person's alias ids
+    // (merged skyting.no accounts — the age walk's rows are
+    // canonicalized while the birthyears files key on whatever id the
+    // scraped rows carried). The row's own id's birthyear wins; the
+    // first sibling id with one is the fallback; no birthyear anywhere
+    // → the shooter stays excluded, never invented. Returns
+    // [{ year, count, avg, median }] — avg rounded to
     // 1 decimal, median the middle value or the mean of the two middle
     // values (can be .5). Years where nobody survives are omitted.
-    function computeAgeSeries(rowsByYear, luftOnly, birthyears) {
+    function computeAgeSeries(rowsByYear, luftOnly, birthyears, idSet) {
         luftOnly = luftOnly || {};
         birthyears = birthyears || {};
+        idSet = idSet || {};
+        function birthyearFor(pid) {
+            if (birthyears[pid] != null) { return birthyears[pid]; }
+            var sibs = idSet[pid];
+            if (sibs) {
+                for (var i = 0; i < sibs.length; i++) {
+                    if (sibs[i] !== pid && birthyears[sibs[i]] != null) { return birthyears[sibs[i]]; }
+                }
+            }
+            return null;
+        }
         var out = [];
         (rowsByYear || []).forEach(function (ye) {
             var seen = {};
@@ -68,7 +85,7 @@ var StandplassClubStats = (function () {
                 var pid = r.personId;
                 if (!pid || seen[pid]) { return; }
                 seen[pid] = true;
-                var by = birthyears[pid];
+                var by = birthyearFor(pid);
                 if (by == null) { return; } // not collected or API has none
                 var age = ye.year - by;
                 var floor = luftOnly[pid] ? AGE_FLOOR_LUFT : AGE_FLOOR_POWDER;
@@ -1223,16 +1240,37 @@ var StandplassClubStats = (function () {
             return out;
         }
 
+        // Id-sets for computeAgeSeries's birthyear fallback: the age
+        // walk's rows are canonicalized (a merged account collapses to
+        // one id), but the birthyears files key on whatever id the
+        // scraped rows carried — a person's birthyear can sit under an
+        // old id. Built from the same resolver the row canonicalization
+        // uses; own id wins, siblings are the fallback (see
+        // computeAgeSeries). Per scope, inside the memoized walk.
+        function aliasIdSetsFor(rowsByYear) {
+            var sets = {};
+            (rowsByYear || []).forEach(function (ye) {
+                (ye.rows || []).forEach(function (r) {
+                    var pid = r.personId;
+                    if (!pid || sets[pid]) { return; }
+                    sets[pid] = aliasResolver ? aliasResolver.resolve(pid).ids : [pid];
+                });
+            });
+            return sets;
+        }
+
         // The age-series walk flattens both families (~225k rows) — it is
         // memoized per scope (national / per club) so it runs once, never
         // on toggle clicks or filter changes.
         var getAgeSeriesData = createAgeSeriesCache(function (scopeClub) {
             var out = {};
             ['felt', 'bane'].forEach(function (fam) {
+                var rowsByYear = ageRowsByYear('/data/' + fam, scopeClub);
                 var perYear = computeAgeSeries(
-                    ageRowsByYear('/data/' + fam, scopeClub),
+                    rowsByYear,
                     luftOnlyMaps[fam] || {},
-                    birthyears[fam] || {});
+                    birthyears[fam] || {},
+                    aliasIdSetsFor(rowsByYear));
                 out[fam] = {
                     avg: perYear.map(function (s) { return { year: s.year, value: s.avg }; }),
                     median: perYear.map(function (s) { return { year: s.year, value: s.median }; })
