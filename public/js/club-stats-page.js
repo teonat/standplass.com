@@ -1116,13 +1116,11 @@ var StandplassClubStats = (function () {
                 if (Math.abs(a.y - b.y) > 3) { return a.y - b.y; }
                 return (seriesMean[b.seriesIdx] || 0) - (seriesMean[a.seriesIdx] || 0);
             });
-            var lastAboveY = -Infinity;
             var lastBelowY = Infinity;
             group.forEach(function (d, i) {
                 var labelY;
                 if (i === 0) {
                     labelY = d.y - 8;
-                    lastAboveY = labelY;
                 } else {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
