@@ -767,6 +767,12 @@ var StandplassPersonModalController = (function () {
 
         wireGlobalEscapeHandler();
         ensureModalEl();
+        // Warm the alias-file fetch at create time: ensureAliasResolver
+        // memoizes, so without this eager call the first person click
+        // pays the alias round trip before anything else can start
+        // (open() resolves through the same warmed promise, with the
+        // same cfg.fetchImpl/cfg.aliasesOrigin arguments).
+        ensureAliasResolver();
         // Meritter-tab comp links (delegated once on the persistent
         // modal element -- the buttons are re-rendered per person).
         // Both tabs' comp links open the host's resultfile modal

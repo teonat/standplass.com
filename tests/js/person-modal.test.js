@@ -949,3 +949,21 @@ assert.strictEqual(
           classes: [], metric: null, defaultMetric: null,
           tab: 'bogus', branch: null }).p_tab,
     null);
+
+// --- controller wiring: the alias resolver warms at create ----------------
+// ensureAliasResolver memoizes the alias-file fetch lazily, so the
+// first person click used to pay the round trip. Source pin: create()
+// now calls it eagerly (right after ensureModalEl), and open() still
+// resolves through the same promise — the bare call is the warm, the
+// .then() chain is the per-open resolve.
+var fs = require('fs');
+var ctrlSrc = fs.readFileSync(__dirname + '/../../public/js/person-modal-controller.js', 'utf8');
+var createWarmIdx = ctrlSrc.indexOf('ensureModalEl();');
+assert.ok(createWarmIdx >= 0, 'create() sets up its modal element');
+var warmIdx = ctrlSrc.indexOf('ensureAliasResolver();', createWarmIdx);
+assert.ok(warmIdx >= 0 && warmIdx < ctrlSrc.indexOf('function open('),
+    'create() warms the alias resolver (memoized fetch starts at controller create, not first person click)');
+assert.ok(ctrlSrc.indexOf('ensureAliasResolver().then(') >= 0,
+    'open() still resolves through the warmed resolver promise');
+
+console.log('person-modal.test.js: all assertions passed');
