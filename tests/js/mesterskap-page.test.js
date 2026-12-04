@@ -331,6 +331,25 @@ assert.deepStrictEqual(MP.initialSortFor(mixedRows), { key: 'typeRank', dir: 'as
 assert.strictEqual(MP.initialSortFor(rows), null,
     'single-type views open unsorted (page order)');
 
+// ── sortFitsSpec: drop sorts keyed on a column the view lacks ────────
+// tableSort is only ever assigned on sort and seeded from the initial
+// sort — never pruned — so a sort on a column the next view lacks (km
+// view's region column persisting into the mixed view) silently
+// reorders that view by raw row values. The key must be among the
+// rebuilt spec's column keys for the sort to survive.
+assert.strictEqual(MP.sortFitsSpec(null, spec), true, 'no user sort always fits');
+assert.strictEqual(MP.sortFitsSpec({ key: 'region' }, spec), true,
+    'the km view has the region column');
+assert.strictEqual(MP.sortFitsSpec({ key: 'region' }, mixedSpec), false,
+    'the mixed view lacks region (champRegion instead) — the sort drops');
+assert.strictEqual(MP.sortFitsSpec({ key: 'typeRank' }, mixedSpec), true,
+    'the mixed view has typeRank');
+assert.strictEqual(MP.sortFitsSpec({ key: 'typeRank' }, spec), false,
+    'the km view lacks typeRank — the seeded mixed sort drops');
+assert.strictEqual(MP.sortFitsSpec({ key: 'name' }, null), false, 'no spec — nothing fits');
+assert.strictEqual(MP.sortFitsSpec({ key: 'name' }, { columns: [] }), false,
+    'an empty column set fits nothing');
+
 // Ruling 13: the Medalje column renders medal chips, golden/silver/
 // bronze like the other tables' badges.
 var gullCell = mcol2('medalRank').cell({ medal: 'Gull' });
@@ -507,5 +526,19 @@ assert.ok(mpSrc.indexOf('onSelectAll: function (ids)') !== -1,
     'the dropdown select-all handlers take the passed id array');
 assert.ok(mpSrc.indexOf('filters[selKey] = ids;') !== -1,
     'select-all stores the passed array in the filter state');
+
+// ── renderTable drops sort keys missing from the view (source-scan pin) ──
+// The guard must run between building the new spec and rendering —
+// a stale tableSort would otherwise reorder the rebuilt view by raw
+// row values.
+var renderTableAt = mpSrc.indexOf('function renderTable(rows) {');
+assert.ok(renderTableAt !== -1, 'renderTable exists');
+var renderTableBody = mpSrc.slice(renderTableAt, mpSrc.indexOf('function wire(', renderTableAt));
+assert.ok(renderTableBody.indexOf('if (!sortFitsSpec(tableSort, spec))') !== -1,
+    'renderTable prunes a sort keyed on a column the rebuilt spec lacks');
+assert.ok(renderTableBody.indexOf('tableSort = initialSortFor(rows);') !== -1,
+    'a dropped sort resets to the view\'s initial sort');
+assert.ok(renderTableBody.indexOf('sortFitsSpec(tableSort, spec)') < renderTableBody.indexOf('StandplassDataTable.renderTable('),
+    'the prune runs before the table renders');
 
 console.log('mesterskap-page.test.js: all assertions passed');
