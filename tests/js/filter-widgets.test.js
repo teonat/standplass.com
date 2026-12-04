@@ -70,6 +70,40 @@ assert.deepStrictEqual(rowsCalls, ['30', 'all'], 'onChange fired on change');
 assert.deepStrictEqual(storageCalls, [], 'still no storage writes after a change');
 delete global.localStorage;
 
+// labelForSelection: the closed button's label for a non-empty
+// selection. ≤2 selected names the picks; >2 (or ANY selected id
+// matching no listed item — a stale pick preserved across a year
+// switch) falls back to the count label: one stale pick would blank
+// the button and two would show a partial name list. Zero selected
+// returns null — the empty state's labelEmpty/labelNone choice is
+// the caller's (updateLabel), not the helper's.
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['a']), 'Alpha',
+    'a single listed pick names it');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['b', 'a']), 'Alpha, Beta',
+    'two listed picks join in item order');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }, { id: 'c', name: 'Gamma' }],
+    ['a', 'b', 'c']), '3 valgt',
+    'three selected take the count label');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], ['a', 'stale']), '2 valgt',
+    'a stale id among two named picks falls back to the count label');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], ['stale']), '1 valgt',
+    'a lone stale pick shows the count, never a blank button');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['x', 'y']), '2 valgt',
+    'two stale picks show the count, never a blank button');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], []), null,
+    'zero selected defers the empty label to the caller');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [], []), null, 'no items and no selection defers to the caller');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(null, ['a']), '1 valgt',
+    'no listed items with a selection still counts');
+
 // makeCheckboxDropdown's destroy contract: it removes EVERY listener it
 // registered, not just the root outside-click. Batch-2's shared stevner
 // picker re-wires a dropdown onto a long-lived STATIC button on every
@@ -130,5 +164,35 @@ assert.strictEqual(countListeners(ddClearAll, 'click'), 0, 'destroy removes the 
 var dd2 = makeTestDropdown();
 assert.strictEqual(countListeners(ddBtn, 'click'), 1, 're-wiring after destroy adds exactly one listener again');
 dd2.destroy();
+
+// makeCheckboxDropdown's select-all passes the normalized id array
+// of its items to onSelectAll — the widget owns the extraction, so a
+// future label-object dropdown can't store a shape different from
+// onToggle's (contract change: every consumer takes the array
+// directly).
+var saRoot = fakeDropdownEl();
+var saBtn = fakeDropdownEl();
+saBtn.getRootNode = function () { return saRoot; };
+saBtn.parentElement = { contains: function () { return false; } };
+var saPanel = fakeDropdownEl();
+var saList = fakeDropdownEl();
+var saClearAll = fakeDropdownEl();
+var saSelectAll = fakeDropdownEl();
+var saGotIds = 'not called';
+StandplassFilterWidgets.makeCheckboxDropdown({
+    btn: saBtn, panel: saPanel, list: saList, clearAllBtn: saClearAll,
+    selectAllBtn: saSelectAll,
+    labelNone: 'Ingen',
+    getItems: function () {
+        return [{ id: 'nm', name: 'NM' }, { id: 'dm', name: 'DM' }, { id: 'km', name: 'KM' }];
+    },
+    getSelected: function () { return []; },
+    onToggle: function () {},
+    onClearAll: function () {},
+    onSelectAll: function (ids) { saGotIds = ids; }
+});
+saSelectAll.listeners.click[0]();
+assert.deepStrictEqual(saGotIds, ['nm', 'dm', 'km'],
+    'select-all passes the items\' id array to onSelectAll');
 
 console.log('filter-widgets.test.js: all assertions passed');

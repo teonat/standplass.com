@@ -331,6 +331,25 @@ assert.deepStrictEqual(MP.initialSortFor(mixedRows), { key: 'typeRank', dir: 'as
 assert.strictEqual(MP.initialSortFor(rows), null,
     'single-type views open unsorted (page order)');
 
+// ── sortFitsSpec: drop sorts keyed on a column the view lacks ────────
+// tableSort is only ever assigned on sort and seeded from the initial
+// sort — never pruned — so a sort on a column the next view lacks (km
+// view's region column persisting into the mixed view) silently
+// reorders that view by raw row values. The key must be among the
+// rebuilt spec's column keys for the sort to survive.
+assert.strictEqual(MP.sortFitsSpec(null, spec), true, 'no user sort always fits');
+assert.strictEqual(MP.sortFitsSpec({ key: 'region' }, spec), true,
+    'the km view has the region column');
+assert.strictEqual(MP.sortFitsSpec({ key: 'region' }, mixedSpec), false,
+    'the mixed view lacks region (champRegion instead) — the sort drops');
+assert.strictEqual(MP.sortFitsSpec({ key: 'typeRank' }, mixedSpec), true,
+    'the mixed view has typeRank');
+assert.strictEqual(MP.sortFitsSpec({ key: 'typeRank' }, spec), false,
+    'the km view lacks typeRank — the seeded mixed sort drops');
+assert.strictEqual(MP.sortFitsSpec({ key: 'name' }, null), false, 'no spec — nothing fits');
+assert.strictEqual(MP.sortFitsSpec({ key: 'name' }, { columns: [] }), false,
+    'an empty column set fits nothing');
+
 // Ruling 13: the Medalje column renders medal chips, golden/silver/
 // bronze like the other tables' badges.
 var gullCell = mcol2('medalRank').cell({ medal: 'Gull' });
@@ -422,17 +441,10 @@ assert.strictEqual(mcol('club').cell({ isTeam: true, lag: 'GPK 1', club: null, n
 assert.strictEqual(mcol('club').cell({ isTeam: true, lag: null, club: null, name: 'GPK 1' }), 'GPK',
     'memberless team rows keep the derived club display');
 
-// ── toItemIds: select-all stores ids, never label objects ───────────────
-// The mesterskapstype dropdown's items carry {id, name} objects (the
-// NM/DM/KM labels); every other dropdown's raw items are the ids
-// themselves. "Merk alle" must store ids either way — review finding:
-// objects in the filter state matched zero rows and serialized as
-// [object Object] into the URL.
-assert.deepStrictEqual(MP.toItemIds(['nm', 'dm']), ['nm', 'dm'],
-    'string items are ids already');
-assert.deepStrictEqual(MP.toItemIds([{ id: 'nm', name: 'NM' }, { id: 'dm', name: 'DM' }]),
-    ['nm', 'dm'], 'object items reduce to their ids');
-assert.deepStrictEqual(MP.toItemIds([]), []);
+// ── toItemIds is deleted: select-all normalization (source-scan pin) ──
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items, so the page's handlers take the array directly — the
+// hand-rolled extraction (and its export) is gone.
 
 // ── Ruling 12: region-filter availability is per view ────────────────
 // An nm-only view carries neither region field, so both region
@@ -488,5 +500,45 @@ assert.ok(styles.indexOf('#mesterskap-root .stevner-comp-btn') !== -1
 var page = fs.readFileSync(__dirname + '/../../public/mesterskap/index.html', 'utf8');
 assert.ok(page.indexOf('/js/resultfile-modal.js') !== -1,
     'the mesterskap page loads the resultfile modal script');
+
+// ── setGren syncs the URL before load (source-scan pin) ──────────────
+// The param cleanup (deleting the stale filter params, re-setting from
+// the just-reset filters) lives in syncUrl — it only ran through
+// load()'s success path, so a failed post-switch load left dead
+// ovelse/class/krets/… params in the URL to rehydrate on reload.
+// setGren must run it before load().
+var mpSrc = fs.readFileSync(__dirname + '/../../public/js/mesterskap-page.js', 'utf8');
+var setGrenAt = mpSrc.indexOf('function setGren(next) {');
+assert.ok(setGrenAt !== -1, 'setGren exists');
+var grenLoadAt = mpSrc.indexOf('load();', setGrenAt);
+assert.ok(grenLoadAt !== -1, 'setGren ends in load()');
+var setGrenBody = mpSrc.slice(setGrenAt, grenLoadAt);
+assert.ok(setGrenBody.indexOf('syncUrl();') !== -1,
+    'setGren syncs the URL (the param cleanup) before load');
+
+// ── select-all normalization (source-scan pin) ──────────────────────
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items — the page's handlers take the array directly, and the
+// hand-rolled toItemIds extraction (and its export) is gone.
+assert.ok(mpSrc.indexOf('toItemIds') === -1,
+    'toItemIds is deleted — the widget owns the id extraction');
+assert.ok(mpSrc.indexOf('onSelectAll: function (ids)') !== -1,
+    'the dropdown select-all handlers take the passed id array');
+assert.ok(mpSrc.indexOf('filters[selKey] = ids;') !== -1,
+    'select-all stores the passed array in the filter state');
+
+// ── renderTable drops sort keys missing from the view (source-scan pin) ──
+// The guard must run between building the new spec and rendering —
+// a stale tableSort would otherwise reorder the rebuilt view by raw
+// row values.
+var renderTableAt = mpSrc.indexOf('function renderTable(rows) {');
+assert.ok(renderTableAt !== -1, 'renderTable exists');
+var renderTableBody = mpSrc.slice(renderTableAt, mpSrc.indexOf('function wire(', renderTableAt));
+assert.ok(renderTableBody.indexOf('if (!sortFitsSpec(tableSort, spec))') !== -1,
+    'renderTable prunes a sort keyed on a column the rebuilt spec lacks');
+assert.ok(renderTableBody.indexOf('tableSort = initialSortFor(rows);') !== -1,
+    'a dropped sort resets to the view\'s initial sort');
+assert.ok(renderTableBody.indexOf('sortFitsSpec(tableSort, spec)') < renderTableBody.indexOf('StandplassDataTable.renderTable('),
+    'the prune runs before the table renders');
 
 console.log('mesterskap-page.test.js: all assertions passed');

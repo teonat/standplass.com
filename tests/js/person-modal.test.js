@@ -386,6 +386,20 @@ var path = require('node:path');
         '(the person-modal header prefers the canonical era\'s name)');
 });
 
+// ── select-all normalization (source-scan pin) ──────────────────────
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items — mountFilterDropdown's wrapper passes it through and the
+// value filters store it directly (the knownValues extraction the
+// handlers used to hand-roll is gone).
+var pmcSrc = fs.readFileSync(
+    path.resolve(__dirname, '../../public/js/person-modal-controller.js'), 'utf8');
+assert.ok(pmcSrc.indexOf('opts.onSelectAll(ids)') !== -1,
+    'the dropdown wrapper passes the id array through');
+['filters.types = ids;', 'filters.discs = ids;', 'filters.classes = ids;'].forEach(function (s) {
+    assert.ok(pmcSrc.indexOf(s) !== -1,
+        'the value filter stores the passed array: ' + s);
+});
+
 console.log('person-modal.test.js: all assertions passed');
 
 // ── resultsTableColumns: the shared-base spec for the modal's table ────

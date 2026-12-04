@@ -309,4 +309,17 @@ assert.ok(pickerNames.every(function (n) { return String(n).indexOf('<') < 0; })
 assert.ok(pickerNames.indexOf('Detaljer') >= 0,
     'the visually-hidden detaljer column gets a plain picker label');
 
+// ── select-all normalization (source-scan pin) ─────────────────────
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items — every Gren/Stevnetype/Øvelsesgruppe handler takes the
+// array directly, no re-derived branch/type/group lists.
+assert.ok(tpSrc.indexOf('onSelectAll: function (ids)') !== -1,
+    'the select-all handlers take the passed id array');
+assert.ok(tpSrc.indexOf('selectedBranchIds = ids;') !== -1,
+    'Gren select-all stores the passed array');
+assert.ok(tpSrc.indexOf('selectedTypeIds = ids;') !== -1,
+    'Stevnetype select-all stores the passed array');
+assert.ok(tpSrc.indexOf('selectedGroupIds = ids;') !== -1,
+    'Øvelsesgruppe select-all stores the passed array');
+
 console.log('terminliste-page.test.js: all assertions passed');

@@ -86,16 +86,7 @@ var StandplassMesterskapPage = (function () {
     // implementation for the unified page: every dropdown always in
     // the markup, availability data-driven at runtime by what the
     // loaded rows carry). Static markup only — widget items are
-    // injected at runtime through textContent, no escaping surface.    // Select-all stores ids, never the {id, name} label objects the
-    // mesterskapstype dropdown's items carry — every other dropdown's
-    // raw items are the ids themselves, and the filter state must hold
-    // one shape for matching, labels and the URL codec alike.
-    function toItemIds(items) {
-        return (items || []).map(function (n) {
-            return typeof n === 'string' ? n : n.id;
-        });
-    }
-
+    // injected at runtime through textContent, no escaping surface.
     function dropdownGroup(param, label, listLabel) {
         return '<div class="filter-group">'
             + '<label>' + label + '</label>'
@@ -497,6 +488,17 @@ var StandplassMesterskapPage = (function () {
         return typesPresent(rows).length > 1 ? { key: 'typeRank', dir: 'asc' } : null;
     }
 
+    // A user sort keyed on a column the rebuilt view's spec lacks
+    // would silently reorder that view by raw row values (km view's
+    // region column persisting into the mixed view) — the key must be
+    // among the new spec's column keys for the sort to survive the
+    // rebuild.
+    function sortFitsSpec(sort, spec) {
+        if (sort == null) { return true; }
+        var cols = (spec && spec.columns) || [];
+        return cols.some(function (c) { return c.key === sort.key; });
+    }
+
     // The message-only empty card for a year that failed to load or
     // holds no championships — never a bare string.
     function emptyYearCard(gren, ar, failed) {
@@ -731,7 +733,12 @@ var StandplassMesterskapPage = (function () {
                 typeSelect.value = '';
                 rebuildWidgets();
             }
-            setUrlParam('gren', gren);
+            // Sync BEFORE load: the param cleanup (dropping the dead
+            // filter params the reset just emptied) lives in syncUrl,
+            // which otherwise only runs through load()'s success path —
+            // a failed post-switch load would leave stale params in the
+            // URL to rehydrate on reload.
+            syncUrl();
             load();
         }
         reflectGren();
@@ -786,8 +793,8 @@ var StandplassMesterskapPage = (function () {
                     dropdown.rebuild();
                     applyFilters();
                 },
-                onSelectAll: function () {
-                    filters[selKey] = toItemIds(itemsFn());
+                onSelectAll: function (ids) {
+                    filters[selKey] = ids;
                     dropdown.rebuild();
                     applyFilters();
                 }
@@ -1017,6 +1024,12 @@ var StandplassMesterskapPage = (function () {
                 return;
             }
             spec = tableSpecFor(rows);
+            // A sort keyed on a column this view lacks would reorder
+            // it by raw row values — drop it back to the view's own
+            // initial sort.
+            if (!sortFitsSpec(tableSort, spec)) {
+                tableSort = initialSortFor(rows);
+            }
             contentEl.innerHTML = StandplassDataTable.renderTable(
                 TABLE_ID, spec, tableState());
             wire(true);
@@ -1139,7 +1152,6 @@ var StandplassMesterskapPage = (function () {
         resolveFilters: resolveFilters,
         filterParams: filterParams,
         filterBarMarkup: filterBarMarkup,
-        toItemIds: toItemIds,
         tableSpecFor: tableSpecFor,
         bareSpec: bareSpec,
         mergeMestereIndexes: mergeMestereIndexes,
@@ -1148,6 +1160,7 @@ var StandplassMesterskapPage = (function () {
         regionFilterAvailability: regionFilterAvailability,
         resolveActivation: resolveActivation,
         initialSortFor: initialSortFor,
+        sortFitsSpec: sortFitsSpec,
         emptyYearCard: emptyYearCard,
         init: init
     };
