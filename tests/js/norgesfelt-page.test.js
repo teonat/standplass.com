@@ -231,6 +231,11 @@ assert.ok(emptyIdx >= 0
     && nfSrc.indexOf('wireSearchPicker();', emptyIdx) >= 0
     && nfSrc.indexOf('wireSearchPicker();', emptyIdx) < nfSrc.indexOf('return;', emptyIdx),
     'the search "Ingen treff" branch re-wires (destroys the stale wiring), mirroring the toppliste empty branch');
+var nfFailIdx = nfSrc.indexOf('Kunne ikke laste norgesfelt-data.');
+assert.ok(nfFailIdx >= 0
+    && nfSrc.indexOf('searchSpec = null;', nfFailIdx) >= 0
+    && nfSrc.indexOf('wireSearchPicker();', nfFailIdx) >= 0,
+    'the fetch-failure path nulls the search spec and re-wires — the Kolonner button goes inert, not enabled-but-dead');
 var cssSrc = fs.readFileSync(__dirname + '/../../public/styles.css', 'utf8');
 assert.ok(cssSrc.indexOf('norgesfelt-mobile-hide') < 0 && cssSrc.indexOf('norgesfelt-tablet-hide') < 0
     && cssSrc.indexOf('terminliste-mobile-hide') < 0 && cssSrc.indexOf('terminliste-tablet-hide') < 0,

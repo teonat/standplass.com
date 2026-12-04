@@ -665,6 +665,11 @@ var StandplassNorgesfeltPage = (function () {
             statusEl.textContent = '';
             tableWrap.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste norgesfelt-data.</p>';
             cardsWrap.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste norgesfelt-data.</p>';
+            // Mirror the "Ingen treff" branch: null the search spec and
+            // re-wire so the Kolonner button goes inert (its toggles
+            // would otherwise land in sokHidden with nothing rendered).
+            searchSpec = null;
+            wireSearchPicker();
         });
     }
 
