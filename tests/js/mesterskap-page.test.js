@@ -489,4 +489,19 @@ var page = fs.readFileSync(__dirname + '/../../public/mesterskap/index.html', 'u
 assert.ok(page.indexOf('/js/resultfile-modal.js') !== -1,
     'the mesterskap page loads the resultfile modal script');
 
+// ── setGren syncs the URL before load (source-scan pin) ──────────────
+// The param cleanup (deleting the stale filter params, re-setting from
+// the just-reset filters) lives in syncUrl — it only ran through
+// load()'s success path, so a failed post-switch load left dead
+// ovelse/class/krets/… params in the URL to rehydrate on reload.
+// setGren must run it before load().
+var mpSrc = fs.readFileSync(__dirname + '/../../public/js/mesterskap-page.js', 'utf8');
+var setGrenAt = mpSrc.indexOf('function setGren(next) {');
+assert.ok(setGrenAt !== -1, 'setGren exists');
+var grenLoadAt = mpSrc.indexOf('load();', setGrenAt);
+assert.ok(grenLoadAt !== -1, 'setGren ends in load()');
+var setGrenBody = mpSrc.slice(setGrenAt, grenLoadAt);
+assert.ok(setGrenBody.indexOf('syncUrl();') !== -1,
+    'setGren syncs the URL (the param cleanup) before load');
+
 console.log('mesterskap-page.test.js: all assertions passed');

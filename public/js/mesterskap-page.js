@@ -731,7 +731,12 @@ var StandplassMesterskapPage = (function () {
                 typeSelect.value = '';
                 rebuildWidgets();
             }
-            setUrlParam('gren', gren);
+            // Sync BEFORE load: the param cleanup (dropping the dead
+            // filter params the reset just emptied) lives in syncUrl,
+            // which otherwise only runs through load()'s success path —
+            // a failed post-switch load would leave stale params in the
+            // URL to rehydrate on reload.
+            syncUrl();
             load();
         }
         reflectGren();
