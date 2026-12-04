@@ -1815,8 +1815,8 @@ var StandplassClubStats = (function () {
             var stats = getStatsForYear(activeYear, activeProgram);
             var prevYear = activeYear - 1;
             var prevStats = getStatsForYear(prevYear, activeProgram);
-            // Same guard as the yoy card: no previous-year data (the
-            // first data year) means no change column at all.
+            // No previous-year data (the first data year) means no
+            // Endring column at all.
             var hasPrevStats = !!(prevStats && Object.keys(prevStats).length);
 
             var byShooters = rankClubs(stats, 'uniqueShooters', { minShooters: 0, minStarts: 0 });
@@ -1824,9 +1824,9 @@ var StandplassClubStats = (function () {
                 byShooters.forEach(function (e) {
                     var prev = prevStats[e.club];
                     // A club absent from the previous year changed by its
-                    // full count (all its shooters are new); the yoy card
-                    // filters such clubs out for ranking fairness, this
-                    // indicator column just reports the arithmetic.
+                    // full count (all its shooters are new); the Endring
+                    // column just reports the arithmetic — it does not
+                    // filter such clubs out for ranking fairness.
                     e.shooterDelta = e.uniqueShooters - (prev ? prev.uniqueShooters : 0);
                 });
             }
