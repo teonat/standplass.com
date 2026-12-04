@@ -1177,6 +1177,24 @@ var StandplassClubStats = (function () {
         return svg;
     }
 
+    // ── Mestere load-failure scope (the gold card's empty branch) ──────
+    // failedKeys: the rejected year:branch pairs (an array of keys or an
+    // object keyed by them — loadMestereIndexes records an object).
+    // True iff EVERY year + ':' + branch combination is in the failed
+    // set: only a total-scope failure (activeYear × the active
+    // program's branches) reads as "couldn't load"; a partial failure
+    // with zero golds still means no golds.
+    function allFetchesFailed(failedKeys, year, branches) {
+        var failed = {};
+        var keys = Array.isArray(failedKeys) ? failedKeys : Object.keys(failedKeys || {});
+        keys.forEach(function (k) { if (k) { failed[k] = true; } });
+        var all = true;
+        (branches || []).forEach(function (branch) {
+            if (!failed[year + ':' + branch]) { all = false; }
+        });
+        return all;
+    }
+
     // ── init / DOM wiring ──────────────────────────────────────────────
 
     var MIN_SHOOTERS = 3;
@@ -1847,6 +1865,10 @@ var StandplassClubStats = (function () {
                     && goldBranches.indexOf(e.branch) >= 0;
             }).map(function (e) { return e.index; });
             var goldRows = StandplassMestereData.goldRowsByClub(goldIndexes);
+            // Empty gold card: a total-scope load failure (the whole
+            // activeYear × goldBranches set failed to fetch) renders the
+            // person modal's load-failure wording — only an honest
+            // zero-gold scope claims no golds.
             var mesterskapHtml = goldRows.length
                 ? toplistCard('toplist-mesterskap', 'Flest mesterskapsgull (individuelt + lag)',
                     goldRows, 'total', 'Gull', 'Flest mesterskapsgull, individuelt + lag, per klubb',
@@ -1856,8 +1878,10 @@ var StandplassClubStats = (function () {
                     + '<div class="ranking-card-header">'
                     + '<h2 class="ranking-card-title">Flest mesterskapsgull (individuelt + lag)</h2>'
                     + '</div>'
-                    + '<p class="ranking-status-msg">Ingen mesterskapsgull i '
-                    + activeYear + ' for ' + activeProgram + '.</p>'
+                    + '<p class="ranking-status-msg">' + (allFetchesFailed(mestereFailed, activeYear, goldBranches)
+                        ? 'Kunne ikke laste mesterskapsdata.'
+                        : 'Ingen mesterskapsgull i ' + activeYear + ' for ' + activeProgram + '.')
+                    + '</p>'
                     + '</section>';
 
             // Flest stevner arrangert (competition-level organizationName)
@@ -2378,9 +2402,14 @@ var StandplassClubStats = (function () {
         // the page already loads every year file, so the 12 small
         // championship indexes ride the same gate). Per-fetch failures
         // are skipped years/branches, never a broken page — the person
-        // modal's mestere-entries pattern.
+        // modal's mestere-entries pattern. Each rejected pair is also
+        // recorded in mestereFailed (keyed 'year:branch') so the gold
+        // card's empty branch can tell a total-scope load failure
+        // from an honest no-golds year (allFetchesFailed).
         var mestereIndexes = [];
+        var mestereFailed = {};
         function loadMestereIndexes() {
+            mestereFailed = {};
             var jobs = [];
             for (var y = FIRST_YEAR; y <= CURRENT_YEAR; y++) {
                 (function (year) {
@@ -2390,7 +2419,10 @@ var StandplassClubStats = (function () {
                                 .then(function (index) {
                                     return { year: year, branch: branch, index: index };
                                 })
-                                .catch(function () { return null; })
+                                .catch(function () {
+                                    mestereFailed[year + ':' + branch] = true;
+                                    return null;
+                                })
                         );
                     });
                 })(y);
@@ -2439,6 +2471,7 @@ var StandplassClubStats = (function () {
 
     return {
         esc: esc,
+        allFetchesFailed: allFetchesFailed,
         computeClubStats: computeClubStats,
         rankClubs: rankClubs,
         buildCompOrganizerIndex: buildCompOrganizerIndex,

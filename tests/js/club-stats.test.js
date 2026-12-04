@@ -204,6 +204,28 @@ assert.strictEqual(defaultFiltered[0].club, 'Klubb A');
         'computeYearOverYear is retired — nothing may reference it');
 })();
 
+// ── allFetchesFailed: total-scope mestere load failure ────────────────
+// The gold card's empty branch distinguishes "couldn't load" from "no
+// golds": only when EVERY year:branch fetch in the active scope failed
+// does the card claim a load error (the person modal's wording). A
+// partial failure (one branch loaded) with zero golds still reads as
+// no golds.
+
+assert.strictEqual(CS.allFetchesFailed(['2026:felt', '2026:bane'], 2026, ['felt', 'bane']),
+    true, 'both branches failed → total scope failure');
+assert.strictEqual(CS.allFetchesFailed(['2026:felt'], 2026, ['felt', 'bane']),
+    false, 'one branch loaded → not a total failure');
+assert.strictEqual(CS.allFetchesFailed([], 2026, ['felt', 'bane']),
+    false, 'nothing recorded failed → not a total failure');
+assert.strictEqual(CS.allFetchesFailed(null, 2026, ['felt', 'bane']),
+    false, 'null failed set → not a total failure');
+assert.strictEqual(CS.allFetchesFailed({ '2025:felt': true, '2025:bane': true }, 2025, ['felt', 'bane']),
+    true, 'failedKeys may be an object keyed by year:branch');
+assert.strictEqual(CS.allFetchesFailed(['2025:felt'], 2025, ['felt', 'bane']),
+    false, 'a failed key from another year does not count');
+assert.strictEqual(CS.allFetchesFailed(['2026:felt', '2026:bane'], 2026, ['felt']),
+    true, 'failed keys outside the asked scope are harmless');
+
 // ── renderLineChart ────────────────────────────────────────────────────
 
 var chartData = [
@@ -1372,8 +1394,15 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'the gold card slices mestereIndexes by year + program');
     assert.ok(src.indexOf('toplist-yoy') === -1,
         'the retired størst-økning card is fully gone');
+    // The empty gold card's two faces: no golds (honest empty scope) vs
+    // total-scope load failure (the person modal's wording). Both
+    // branch through allFetchesFailed over mestereFailed.
     assert.ok(src.indexOf("Ingen mesterskapsgull i '") !== -1,
-        'empty scope renders the message-only card');
+        'empty scope renders the no-golds message');
+    assert.ok(src.indexOf("'Kunne ikke laste mesterskapsdata.'") !== -1,
+        'total-scope load failure renders the load-failure message');
+    assert.ok(src.indexOf('allFetchesFailed(mestereFailed, activeYear, goldBranches)') !== -1,
+        'the empty branch decides through allFetchesFailed over the active scope');
     // The age-series walk passes alias id-sets to computeAgeSeries, so
     // a birthyear recorded under a merged account's old id still
     // admits the (canonicalized) shooter to the age stats.
