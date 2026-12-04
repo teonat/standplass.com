@@ -116,8 +116,21 @@ assert.ok(embedSource.indexOf("'&r=' + encodeURIComponent(window.location.origin
     'the beacon passes the embedding page\'s origin as r= — GoatCounter\'s /count reads the referrer from the r param only, never the Referer header');
 var appendFooterIdx = embedSource.indexOf('function appendFooter');
 assert.ok(appendFooterIdx !== -1, 'appendFooter exists (footer wiring)');
-assert.ok(embedSource.indexOf('window.location.hostname === \'standplass.com\'', appendFooterIdx) !== -1,
-    'appendFooter never renders the footer on the site\'s own domain');
+// --- Anchored own-domain predicate (source-scan) ------------------------
+// Both own-domain checks in embed.js use the anchored regex
+// site-chrome.js uses (/^standplass\.com$/.test(hostname)) instead of
+// plain === equality — identical semantics, one idiom shared across
+// the two files, which stay otherwise independent. Pinned at both
+// sites: countPath's skip list and appendFooter's guard.
+var OWN_DOMAIN_RE = '/^standplass\\.com$/';
+var countPathIdx = embedSource.indexOf('function countPath');
+assert.ok(countPathIdx !== -1, 'countPath exists');
+assert.ok(embedSource.indexOf(OWN_DOMAIN_RE + '.test(hostname)', countPathIdx) !== -1,
+    'countPath skips the own domain with the anchored predicate');
+assert.ok(embedSource.indexOf(OWN_DOMAIN_RE + '.test(window.location.hostname)', appendFooterIdx) !== -1,
+    'appendFooter never renders the footer on the site\'s own domain (anchored predicate)');
+assert.strictEqual(embedSource.split(OWN_DOMAIN_RE + '.test(').length - 1, 2,
+    'exactly two own-domain checks in embed.js, both anchored');
 assert.strictEqual((embedSource.match(/appendFooter\(/g) || []).length, 4,
     'appendFooter: one definition + three call sites (unknown-view, normal, load-failure)');
 var unknownViewIdx = embedSource.indexOf('Ukjent visning for &lt;standplass-results&gt;');

@@ -158,10 +158,13 @@ var StandplassEmbed = (function () {
     // dev hosts, so the localhost embed-check rig never pollutes real
     // usage numbers. The hostname is where the page genuinely runs,
     // which is exactly what the count is meant to record -- knowing who
-    // embeds us, not gating anything on the answer.
+    // embeds us, not gating anything on the answer. The own-domain
+    // check uses the anchored /^standplass\.com$/ form site-chrome.js
+    // uses: same semantics, one shared idiom across the two files,
+    // which otherwise stay independent.
     function countPath(hostname, view) {
         if (!hostname
-            || hostname === 'standplass.com'
+            || /^standplass\.com$/.test(hostname)
             || hostname === 'localhost'
             || hostname === '::1'
             || hostname === '[::1]'
@@ -223,7 +226,7 @@ var StandplassEmbed = (function () {
     // insertAdjacentHTML (an Element method), and appendChild of the
     // template's fragment inserts the <a> with no wrapper node.
     function appendFooter(parent, view) {
-        if (window.location.hostname === 'standplass.com') { return; }
+        if (/^standplass\.com$/.test(window.location.hostname)) { return; }
         var tpl = document.createElement('template');
         tpl.innerHTML = footerMarkup(view);
         parent.appendChild(tpl.content);
