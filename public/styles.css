@@ -1223,12 +1223,17 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     box-shadow: 0 8px 40px rgba(0,0,0,0.25);
     max-width: min(860px, 92vw);
     width: 100%;
+    /* dvh rules get a plain vh fallback first (progressive enhancement:
+       browsers without dynamic viewport units drop the dvh line). */
+    min-height: min(520px, 60vh);
     min-height: min(520px, 60dvh);
+    max-height: 88vh;
     max-height: 88dvh;
     overflow: hidden;
     /* Fixed top offset, growth goes downward -- not margin:auto, which
        vertically centered and re-centered the shell on every content
        height change (see .person-modal's align-items note). */
+    margin: 8vh auto 1rem;
     margin: 8dvh auto 1rem;
     background: var(--surface-card);
     color: var(--text);
@@ -1614,7 +1619,7 @@ tr[data-idx] { cursor: pointer; }
    INSIDE this region, so the modal — and the chart — never jump away.
    overflow-y: auto, never hidden: browser find-in-page must be able to
    scroll the region to matches. */
-.person-table-scroll { overflow-y: auto; max-height: 40dvh; }
+.person-table-scroll { overflow-y: auto; max-height: 40vh; max-height: 40dvh; }
 /* Sticky header inside that cap — the terminliste-scroll-wrap pattern:
    border-collapse: collapse does not move a sticky th's borders with
    it, so separate + spacing 0 (identical rendering for this table's
