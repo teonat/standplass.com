@@ -400,8 +400,6 @@ assert.ok(pmcSrc.indexOf('opts.onSelectAll(ids)') !== -1,
         'the value filter stores the passed array: ' + s);
 });
 
-console.log('person-modal.test.js: all assertions passed');
-
 // ── resultsTableColumns: the shared-base spec for the modal's table ────
 // (straight port of the hand-rolled markup it replaced)
 var cols = StandplassPersonModal.resultsTableColumns();
