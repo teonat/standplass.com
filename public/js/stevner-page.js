@@ -369,6 +369,18 @@ var StandplassStevnerPage = (function () {
                 : '');
     }
 
+    // The per-card collapse button's aria-label flips its verb with the
+    // collapse state ("Fold sammen <title>" ↔ "Åpne opp <title>") — the
+    // aria twin of the Fold alle/Åpne alle text swap. The title suffix
+    // rides along untouched; a label without either prefix (e.g. a
+    // title-less card's bare "Fold sammen") passes through unchanged.
+    function flipCollapseAriaLabel(label) {
+        var s = String(label == null ? '' : label);
+        if (s.indexOf('Fold sammen ') === 0) { return 'Åpne opp ' + s.slice('Fold sammen '.length); }
+        if (s.indexOf('Åpne opp ') === 0) { return 'Fold sammen ' + s.slice('Åpne opp '.length); }
+        return s;
+    }
+
     function renderCard(card, showClassBadge, spec, state) {
         var titleHtml = esc(card.title || 'Ukjent stevne') + (card.status === 3 ? ' (Avlyst)' : '');
         var links = cardLinksHtml(card);
@@ -1205,6 +1217,7 @@ var StandplassStevnerPage = (function () {
                 var collapsed = card.classList.toggle('ranking-card--collapsed');
                 card.querySelector('table').hidden = collapsed;
                 btn.setAttribute('aria-expanded', String(!collapsed));
+                btn.setAttribute('aria-label', flipCollapseAriaLabel(btn.getAttribute('aria-label')));
                 return;
             }
             if (e.target.classList.contains('stevner-collapse-all-btn')) {
@@ -1212,7 +1225,9 @@ var StandplassStevnerPage = (function () {
                 Array.prototype.forEach.call(rowsEl.querySelectorAll('.ranking-card'), function (c) {
                     c.classList.toggle('ranking-card--collapsed', !allCollapsed);
                     c.querySelector('table').hidden = !allCollapsed;
-                    c.querySelector('.stevner-collapse-btn').setAttribute('aria-expanded', String(allCollapsed));
+                    var cardBtn = c.querySelector('.stevner-collapse-btn');
+                    cardBtn.setAttribute('aria-expanded', String(allCollapsed));
+                    cardBtn.setAttribute('aria-label', flipCollapseAriaLabel(cardBtn.getAttribute('aria-label')));
                 });
                 e.target.textContent = allCollapsed ? 'Fold alle' : 'Åpne alle';
             }
@@ -1228,7 +1243,8 @@ var StandplassStevnerPage = (function () {
         groupCompetitionRows: groupCompetitionRows,
         competitionStats: competitionStats, countUniqueShooters: countUniqueShooters,
         competitionCardTableSpec: competitionCardTableSpec, overallStatsBar: overallStatsBar,
-        statsLine: statsLine, formatUpdated: formatUpdated, cardLinksHtml: cardLinksHtml };
+        statsLine: statsLine, formatUpdated: formatUpdated, cardLinksHtml: cardLinksHtml,
+        flipCollapseAriaLabel: flipCollapseAriaLabel };
 })();
 
 if (typeof module !== 'undefined' && module.exports) {

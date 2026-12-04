@@ -143,6 +143,21 @@ assert.strictEqual(SP.countUniqueShooters([{ personId: 'p1' }, { personId: 'p2' 
 assert.strictEqual(SP.countUniqueShooters([{ name: 'A' }, { personId: null }]),
     0, 'rows without personId are not counted');
 
+// ── flipCollapseAriaLabel ───────────────────────────────────────────
+// The per-card collapse button's aria-label swaps its verb with the
+// collapse state — the aria twin of the Fold alle/Åpne alle text swap.
+// The card title rides along untouched.
+assert.strictEqual(SP.flipCollapseAriaLabel('Fold sammen Vårfelt'), 'Åpne opp Vårfelt',
+    'collapsed card: the label offers to open it back up');
+assert.strictEqual(SP.flipCollapseAriaLabel('Åpne opp Vårfelt'), 'Fold sammen Vårfelt',
+    'expanded card: the label offers to fold it');
+assert.strictEqual(SP.flipCollapseAriaLabel('Fold sammen Høstfelt (Avlyst)'), 'Åpne opp Høstfelt (Avlyst)',
+    'titles with suffixes ride along');
+assert.strictEqual(SP.flipCollapseAriaLabel('Fold sammen'), 'Fold sammen',
+    'a label without the verb prefix (title-less card) passes through');
+assert.strictEqual(SP.flipCollapseAriaLabel(''), '',
+    'an absent label stays absent — never invents a title');
+
 // ── resolveKlubbParam ──────────────────────────────────────────────────
 // matchesClub is a normalized substring match — use realistic names.
 var names = ['Kongsvinger Sportsskyttere', 'Oslo Poltiselskap', 'Aron Skytterklubb, Drammen'];
@@ -340,5 +355,20 @@ assert.ok(singleBar.indexOf('1 stevne') !== -1, 'single card: the summary line s
 assert.ok(singleBar.indexOf('id="test-collapse-all"') !== -1, 'single card: Fold alle stays');
 assert.strictEqual(SP.overallStatsBar([], '2026-11-19T10:00:00', 'test'), '',
     'zero cards: no bar at all (the empty state owns that render)');
+
+// ── collapse-button aria-label flips with the collapse state ─────────
+// Both toggle paths (per-card click and collapse-all) used to update
+// only aria-expanded, leaving the baked "Fold sammen <title>" label
+// stale on collapsed cards. Source pins: both paths now also swap the
+// label through the pure helper above, matching the Fold alle/Åpne alle
+// text swap.
+var fs = require('fs');
+var spSrc = fs.readFileSync(__dirname + '/../../public/js/stevner-page.js', 'utf8');
+assert.ok(spSrc.indexOf("btn.setAttribute('aria-label', flipCollapseAriaLabel(btn.getAttribute('aria-label')))") !== -1,
+    'per-card toggle flips the aria-label verb');
+assert.ok(spSrc.indexOf("cardBtn.setAttribute('aria-label', flipCollapseAriaLabel(cardBtn.getAttribute('aria-label')))") !== -1,
+    'collapse-all flips every card button\'s aria-label verb');
+assert.ok(spSrc.indexOf('aria-label="Fold sammen ') !== -1,
+    'renderCard still bakes the expanded-state label');
 
 console.log('stevner-page.test.js: all assertions passed');
