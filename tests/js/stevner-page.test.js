@@ -87,6 +87,12 @@ assert.deepStrictEqual(cards[0].groups.map(function (g) { return g.label; }).sor
 assert.strictEqual(cards[0].stats.skyttere, 3);
 assert.strictEqual(cards[0].stats.startere, 3);
 assert.strictEqual(cards[0].stats.snitt, (28 + 30 + 27) / 3);
+// median: odd count → the middle value of the sorted scores
+// ([27, 28, 30] → 28); no rows → null, like snitt.
+assert.strictEqual(cards[0].stats.median, 28, 'odd count → middle value');
+assert.strictEqual(SP.competitionStats([]).median, null, 'no rows → null median');
+assert.deepStrictEqual(SP.competitionStats([]),
+    { skyttere: 0, startere: 0, snitt: null, median: null }, 'empty rows → all-null stats');
 
 var klasseOnly = SP.buildCompetitionCards(comps, Object.assign({}, baseFilters, { activeTab: 'klasse' }));
 assert.strictEqual(klasseOnly.length, 1, 'ikke-klasseførende competition c2 is dropped entirely');
@@ -95,6 +101,9 @@ assert.strictEqual(klasseOnly[0].id, 'c1');
 var byClub = SP.buildCompetitionCards(comps, Object.assign({}, baseFilters, { activeClubs: ['Klubb A'] }));
 assert.strictEqual(byClub.length, 1, 'c2 has no Klubb A rows once filtered, so the whole card drops');
 assert.strictEqual(byClub[0].stats.startere, 2, 'c1 keeps only its 2 Klubb A rows');
+// median, even count: the two Klubb A rows' scores (27 and 28) → the
+// average of the two middle values, 27.5.
+assert.strictEqual(byClub[0].stats.median, 27.5, 'even count → average of the two middle values');
 
 var ovelseMode = SP.buildCompetitionCards(comps, Object.assign({}, baseFilters, { groupMode: 'ovelse' }));
 assert.strictEqual(ovelseMode[0].groups.length, 2, 'ovelse mode groups by discipline only');
