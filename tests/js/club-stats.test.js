@@ -1135,6 +1135,12 @@ assert.strictEqual(CS.normalizeClubChartMetric('shooters'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric('garbage'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
 
+// chartProgramLabel: the chart titles' program suffix follows the
+// page's program filter.
+assert.strictEqual(CS.chartProgramLabel('alle'), 'felt og bane');
+assert.strictEqual(CS.chartProgramLabel('felt'), 'felt');
+assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
+
 (function () {
     var html = CS.renderMetricToggleHtml('starts');
     assert.ok(html.indexOf('club-metric-toggle') !== -1, 'toggle buttons carry the class');
