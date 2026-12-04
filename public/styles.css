@@ -801,9 +801,17 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
 .filter-group select {
     appearance: none;
     -webkit-appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' viewBox='0 0 12 7'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236c757d' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    /* Theme-driven chevron, same glyph and token as the picker buttons
+       (see the shared rule by .checkbox-dropdown-btn): a select is a
+       replaced element and renders no pseudo-elements, so the mask
+       pattern the buttons use cannot host it — two 1.5px 45° bands
+       draw the caret directly in var(--text-muted). */
+    background-image:
+        linear-gradient(to top right, transparent calc(50% - 0.75px), var(--text-muted) 0 calc(50% + 0.75px), transparent 0),
+        linear-gradient(to bottom right, transparent calc(50% - 0.75px), var(--text-muted) 0 calc(50% + 0.75px), transparent 0);
     background-repeat: no-repeat;
-    background-position: right 0.75rem center;
+    background-position: right 17px center, right 12px center;
+    background-size: 5px 5px;
     padding-right: 2rem;
     cursor: pointer;
 }
@@ -849,6 +857,27 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
 /* ── Checkbox dropdown ─────────────────────────────────── */
 .checkbox-dropdown { position: relative; }
 
+/* Picker chevron, shared by the checkbox-dropdown and dt-picker
+   buttons: the caret SVG is a mask over background-color, so the
+   glyph color follows the muted-text token — a data-URI stroke is a
+   sealed color string and cannot. */
+.checkbox-dropdown-btn,
+.dt-picker-btn { position: relative; }
+.checkbox-dropdown-btn::after,
+.dt-picker-btn::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 0.75rem;
+    width: 12px;
+    height: 7px;
+    margin-top: -3.5px;
+    pointer-events: none;
+    background-color: var(--text-muted);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' viewBox='0 0 12 7'%3E%3Cpath d='M1 1l5 5 5-5' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 12px 7px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' viewBox='0 0 12 7'%3E%3Cpath d='M1 1l5 5 5-5' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 12px 7px;
+}
+
 .checkbox-dropdown-btn {
     width: 100%;
     text-align: left;
@@ -857,9 +886,7 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     border-radius: var(--radius);
     font-size: 0.875rem;
     color: var(--text);
-    background: var(--surface-card)
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' viewBox='0 0 12 7'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236c757d' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-        no-repeat right 0.75rem center;
+    background: var(--surface-card);
     font-family: inherit;
     cursor: pointer;
     white-space: nowrap;
@@ -2040,7 +2067,8 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
 .dt-picker-anchor .checkbox-dropdown-panel { left: auto; }
 
 /* Same visual treatment as .checkbox-dropdown-btn (values copied, not
-   restyled) minus the filter-bar width:100%. */
+   restyled) minus the filter-bar width:100%; the chevron comes from the
+   shared picker-chevron rule next to .checkbox-dropdown-btn. */
 .dt-picker-btn {
   text-align: left;
   padding: 0.5rem 2rem 0.5rem 0.75rem;
@@ -2048,9 +2076,7 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
   border-radius: var(--radius);
   font-size: 0.875rem;
   color: var(--text);
-  background: var(--surface-card)
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' viewBox='0 0 12 7'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236c757d' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-      no-repeat right 0.75rem center;
+  background: var(--surface-card);
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
