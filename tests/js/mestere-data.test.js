@@ -697,6 +697,53 @@ assert.deepStrictEqual(
     ['person:Mann', 'person:Annemann', 'person:Carlmann', 'person:Veteran', 'lag:Laget'],
     'individual klasses first (Norwegian collation), podium rank within each klasse, then the øvelse\'s lag rows last');
 
+// ── podiumRows: gren tiebreaker in the pre-sort ──────────────────────
+// Øvelser from the two branches with equal øvelseRank ("Felt Fin" vs
+// "25m Fin", both rank 1) interleaved within mixed views — the
+// pre-sort orders felt before bane (fixed deterministic order),
+// immediately after øvelseRank and before the isTeam/klasse/medal/
+// name keys.
+var grenTieIndex = {
+    year: 2026,
+    comps: [
+        comp('gt-bane', {
+            gren: 'bane',
+            km: [sec('25m Fin', 'U', [
+                { medal: 'Gull', personId: 'p2', name: 'Åge Bane', club: 'Bane SK' }
+            ])]
+        }),
+        comp('gt-felt', {
+            gren: 'felt',
+            km: [sec('Felt Fin', 'U', [
+                { medal: 'Gull', personId: 'p1', name: 'Åge Felt', club: 'Felt SK' }
+            ])]
+        })
+    ]
+};
+var grenTieRows = MD.podiumRows(grenTieIndex);
+assert.deepStrictEqual(grenTieRows.map(function (r) { return r.gren + ':' + r.name; }),
+    ['felt:Åge Felt', 'bane:Åge Bane'],
+    'equal øvelseRank: felt rows before bane rows (the name tiebreak no longer interleaves the branches)');
+// The tiebreaker is deterministic for unstamped comps too — an
+// unknown/null gren sorts after both branches (the UNKNOWN_RANK
+// convention), never interleaving. A second felt row pins that the
+// medal/klasse keys keep ordering within a branch.
+grenTieIndex.comps.push(comp('gt-felt2', {
+    gren: 'felt',
+    km: [sec('Felt Fin', 'U', [
+        { medal: 'Sølv', personId: 'p4', name: 'Åge Feltto', club: 'Felt SK' }
+    ])]
+}));
+grenTieIndex.comps.push(comp('gt-ukjent', {
+    km: [sec('Felt Fin', 'U', [
+        { medal: 'Gull', personId: 'p3', name: 'Åge Uten', club: 'U SK' }
+    ])]
+}));
+var grenTieAll = MD.podiumRows(grenTieIndex);
+assert.deepStrictEqual(grenTieAll.map(function (r) { return r.gren + ':' + r.name; }),
+    ['felt:Åge Felt', 'felt:Åge Feltto', 'bane:Åge Bane', 'null:Åge Uten'],
+    'felt first (medal rank within the branch), then bane, then unstamped comps — fixed deterministic order');
+
 // ── filterPodiumRows: mesterskapstype + statsFor: champRegion ─────────
 // Spec rulings 3 and 10: mesterskap filters by row type (empty = all);
 // under a region filter, rows that carry no region (nm rows) drop out —

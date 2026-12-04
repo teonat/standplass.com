@@ -269,6 +269,18 @@ var StandplassMestereData = (function () {
         return i === -1 ? null : i + 1;
     }
 
+    // Branch order for the podium pre-sort: felt before bane, an
+    // unknown/unstamped branch after both (the UNKNOWN_RANK
+    // convention) — øvelser from the two branches with equal
+    // øvelseRank ("Felt Fin" vs "25m Fin", both rank 1) must not
+    // interleave within mixed views.
+    var GREN_RANKS = { felt: 1, bane: 2 };
+
+    function grenRank(gren) {
+        var r = GREN_RANKS[gren];
+        return r == null ? 9 : r;
+    }
+
     // The club inside a lag name: team names carry the club with a
     // trailing team number, spaced ('GPK 1') or fused ('SSSK10').
     // Names without digits are already the club. Display-level
@@ -427,6 +439,9 @@ var StandplassMestereData = (function () {
         });
         rows.sort(function (a, b) {
             if (a.ovelseRank !== b.ovelseRank) { return a.ovelseRank - b.ovelseRank; }
+            var ga = grenRank(a.gren);
+            var gb = grenRank(b.gren);
+            if (ga !== gb) { return ga - gb; }
             // Owner ruling 2026-11-24: within the øvelse, lag rows come
             // after every individual row — their 'Lag M'-style klasse
             // otherwise sorts alphabetically before the 'M'/'V' klasses
