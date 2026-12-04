@@ -1446,6 +1446,14 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
     // bare-table rule).
     assert.ok(src.indexOf('ariaLabel: spec.ariaLabel', rerenderIdx) !== -1,
         'the surgical render is a bare table from the recorded spec');
+    // The picker's document-level outside-click listener outlives the
+    // innerHTML replacement — initial wirings are tracked and destroyed
+    // (the top3Wire/drilldownWires rule); the surgical re-wire tracks
+    // nothing (its listener dies with the table element it replaces).
+    assert.ok(src.indexOf('toplistWires[wid].destroy()') !== -1,
+        'renderToplists destroys the tracked toplist picker wirings');
+    assert.ok(src.indexOf('toplistWires[tid] = wire;') !== -1,
+        'initial wires are tracked for destroy; surgical re-wires are not');
 })();
 
 console.log('club-stats.test.js: all tests passed');

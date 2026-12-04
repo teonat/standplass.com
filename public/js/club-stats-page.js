@@ -1373,6 +1373,12 @@ var StandplassClubStats = (function () {
         // its properties in place, never hand wiring a fresh snapshot
         // (an open panel would toggle against stale values).
         var toplistLiveStates = {};
+        // Destroy handles for the toplist pickers' initial wirings — the
+        // sort listener dies with the innerHTML replacement, but the
+        // picker's document-level outside-click listener does not (the
+        // top3Wire/drilldownWires rule). The surgical re-wire path
+        // tracks nothing: its only listener dies with the table element.
+        var toplistWires = {};
         // Drilldown table interactivity (session-only): sort and
         // column-picker choices per table id plus the spec each table
         // last rendered with (rebuilt every renderDrilldown, consumed by
@@ -1828,6 +1834,10 @@ var StandplassClubStats = (function () {
                 drilldownWires[wid].destroy();
                 drilldownWires[wid] = null;
             });
+            Object.keys(toplistWires).forEach(function (wid) {
+                toplistWires[wid].destroy();
+                toplistWires[wid] = null;
+            });
             titleEl.textContent = 'Klubbstatistikk';
             leadEl.innerHTML = 'Topplister og statistikk for skytteklubber. '
                 + 'Data fra skyting.no – kun pistol og revolver (feltskyting og baneskyting).';
@@ -1998,7 +2008,15 @@ var StandplassClubStats = (function () {
             // untouched (wireDrilldownTable's rule).
             var wireSpec = initialWire ? spec : { columns: spec.columns, defaultSort: spec.defaultSort };
             var root = tableEl.closest('.ranking-card') || contentEl;
-            StandplassDataTable.wireTable(root, tid, wireSpec, {
+            // An initial wire replaces any previous one's document-level
+            // outside-click listener (the drilldown rule); the surgical
+            // re-wire's only listener sits on the table element it
+            // replaces, so it tracks nothing.
+            if (initialWire && toplistWires[tid]) {
+                toplistWires[tid].destroy();
+                toplistWires[tid] = null;
+            }
+            var wire = StandplassDataTable.wireTable(root, tid, wireSpec, {
                 onSortChange: function (sort) {
                     toplistSort[tid] = sort;
                     renderToplists();
@@ -2013,13 +2031,15 @@ var StandplassClubStats = (function () {
                     rerenderToplistTable(tid);
                 }
             }, toplistState(tid));
+            if (initialWire) { toplistWires[tid] = wire; }
         }
 
         function wireToplists() {
             // Wire each rendered toplist for sorting + the column picker.
-            // The old tables' listeners die with the innerHTML
-            // replacement, so no destroy() bookkeeping is needed here
-            // (no matchMedia tiers on toplists). Root is each table's
+            // The sort listener dies with the innerHTML replacement; the
+            // picker's document-level outside-click listener does not, so
+            // renderToplists destroys the tracked handles at its head (no
+            // matchMedia tiers on toplists). Root is each table's
             // own card — the drilldown rule: with several pickered
             // cards under contentEl, only the card scope keeps each
             // table on its own Kolonner button.
