@@ -348,6 +348,25 @@ assert.deepStrictEqual(MD.goldRowsByClub([tieIndex]).map(function (r) { return r
     ['Bodø PK', 'Ålesund PK'],
     'equal totals tie-break by club name, not by medal order or podium order');
 
+// Multi-index summation: the klubbstatistikk gold card's default alle
+// view passes BOTH branches' indexes for the year — a club holding a
+// km gull in the felt index AND a km gull in the bane index counts
+// km: 2, the total summed across the two indexes. Pins the consumer
+// (club-stats-page) rather than any single-index behavior.
+var multiFeltIndex = { year: 2026, comps: [comp('mf1', {
+    km: [sec('Felt Fin', 'U', [
+        { medal: 'Gull', personId: 'w1', name: 'Winnie', club: 'Verdal PK', sum: 91 }
+    ])]
+})] };
+var multiBaneIndex = { year: 2026, comps: [comp('mb1', {
+    km: [sec('25m Fin', 'U', [
+        { medal: 'Gull', personId: 'w2', name: 'Willy', club: 'Verdal PK', sum: 575 }
+    ])]
+})] };
+assert.deepStrictEqual(MD.goldRowsByClub([multiFeltIndex, multiBaneIndex]), [
+    { club: 'Verdal PK', km: 2, dm: 0, nm: 0, total: 2 }
+], 'the same club\'s km gull in a felt index and a bane index sums to km: 2 across both');
+
 // ── programRank ────────────────────────────────────────────────────────
 // Specificity-ordered keyword scan: 'Sp-Revolver' contains 'revolver' but
 // is a spesial øvelse, so the sp- keywords are checked first.
