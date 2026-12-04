@@ -1390,8 +1390,10 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'renderToplists builds the gold card through goldRowsByClub');
     assert.ok(src.indexOf("toplistCard('toplist-mesterskap'", renderIdx) !== -1,
         'the gold card renders via toplistCard');
-    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1,
-        'the gold card slices mestereIndexes by year + program');
+    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1
+        && src.indexOf('e.year === activeYear', renderIdx) !== -1
+        && src.indexOf('goldBranches.indexOf(e.branch)', renderIdx) !== -1,
+        'the gold card filters mestereIndexes by year + program (both filter terms pinned)');
     assert.ok(src.indexOf('toplist-yoy') === -1,
         'the retired størst-økning card is fully gone');
     // The empty gold card's two faces: no golds (honest empty scope) vs
