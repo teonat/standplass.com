@@ -409,6 +409,28 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     assert.ok(baneLy > colY, 'other series labels below the shared point');
 })();
 
+// Below-dot labels stay clear of the x-axis year ticks: the plot bottom
+// is H − PB (132) and the year text sits ~12px lower, so a below-label
+// must never pass H − PB − 2 (130) — a dot near the axis would otherwise
+// put its label on top of the year text.
+(function () {
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 20 }, { year: 2022, value: 20 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
+    ], { title: 'Axis clamp' });
+    var belowLabels = [];
+    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+        if (/fill="var\(--chart-blue\)"/.test(m)) {
+            belowLabels.push(Number(/ y="([0-9.]+)"/.exec(m)[1]));
+        }
+    });
+    assert.ok(belowLabels.length >= 2, 'lower series labels found');
+    var H = 160, PB = 28;
+    belowLabels.forEach(function (y) {
+        assert.ok(y <= H - PB - 2, 'below-label stays above the axis (y ' + y + ' ≤ ' + (H - PB - 2) + ')');
+    });
+})();
+
 // Single series with < 2 points → message
 var shortSeries = [{ label: 'Felt', color: 'red', points: [{ year: 2025, value: 5 }] }];
 assert.ok(CS.renderMultiSeriesChart(shortSeries).indexOf('Ikke nok data') !== -1, 'short series → message');

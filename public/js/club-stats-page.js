@@ -1098,6 +1098,10 @@ var StandplassClubStats = (function () {
                 } else {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
+                    // A dot near the axis would put its below-label on
+                    // top of the year ticks (~12px below the plot
+                    // bottom) — never lower than 2px above the axis.
+                    labelY = Math.min(labelY, H - PB - 2);
                     lastBelowY = labelY;
                 }
                 labels += '<text x="' + d.x.toFixed(1) + '" y="' + labelY.toFixed(1)
