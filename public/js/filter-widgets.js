@@ -150,6 +150,27 @@ var StandplassFilterWidgets = (function () {
         });
     }
 
+    // The closed button's label for a non-empty selection: ≤2 named
+    // picks join as a name list, >2 take the count label. A selected
+    // id matching no listed item (a stale pick preserved across a
+    // year switch) also falls back to the count label — it would
+    // otherwise blank the button (one stale pick) or show a partial
+    // name list (two). Zero selected returns null: the empty state's
+    // labelEmpty/labelNone choice is the caller's.
+    function labelForSelection(items, selected) {
+        selected = selected || [];
+        if (!selected.length) { return null; }
+        if (selected.length > 2) { return selected.length + ' valgt'; }
+        var names = [];
+        (items || []).forEach(function (item) {
+            if (selected.indexOf(item.id) >= 0) { names.push(item.name); }
+        });
+        if (names.length !== selected.length) {
+            return selected.length + ' valgt';
+        }
+        return names.join(', ');
+    }
+
     // Wires up a checkbox dropdown (click-outside, Escape, rebuild).
     // cfg: { btn, panel, list, clearAllBtn, getItems(), getSelected(), labelNone,
     //        labelEmpty?, onToggle(id, name, checked), onClearAll(), searchable?,
@@ -177,16 +198,7 @@ var StandplassFilterWidgets = (function () {
                 cfg.btn.textContent = cfg.labelEmpty || cfg.labelNone;
                 return;
             }
-            if (selected.length <= 2) {
-                var names = [];
-                var items = cfg.getItems();
-                for (var i = 0; i < items.length; i++) {
-                    if (selected.indexOf(items[i].id) >= 0) names.push(items[i].name);
-                }
-                cfg.btn.textContent = names.join(', ');
-            } else {
-                cfg.btn.textContent = selected.length + ' valgt';
-            }
+            cfg.btn.textContent = labelForSelection(cfg.getItems(), selected);
         }
 
         function buildList(query) {
@@ -591,6 +603,7 @@ var StandplassFilterWidgets = (function () {
         esc: esc,
         renderList: renderList,
         hideList: hideList,
+        labelForSelection: labelForSelection,
         makeComboHandlers: makeComboHandlers,
         makeCheckboxDropdown: makeCheckboxDropdown,
         makeTagComboHandlers: makeTagComboHandlers,

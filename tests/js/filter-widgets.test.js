@@ -70,6 +70,40 @@ assert.deepStrictEqual(rowsCalls, ['30', 'all'], 'onChange fired on change');
 assert.deepStrictEqual(storageCalls, [], 'still no storage writes after a change');
 delete global.localStorage;
 
+// labelForSelection: the closed button's label for a non-empty
+// selection. ≤2 selected names the picks; >2 (or ANY selected id
+// matching no listed item — a stale pick preserved across a year
+// switch) falls back to the count label: one stale pick would blank
+// the button and two would show a partial name list. Zero selected
+// returns null — the empty state's labelEmpty/labelNone choice is
+// the caller's (updateLabel), not the helper's.
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['a']), 'Alpha',
+    'a single listed pick names it');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['b', 'a']), 'Alpha, Beta',
+    'two listed picks join in item order');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }, { id: 'c', name: 'Gamma' }],
+    ['a', 'b', 'c']), '3 valgt',
+    'three selected take the count label');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], ['a', 'stale']), '2 valgt',
+    'a stale id among two named picks falls back to the count label');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], ['stale']), '1 valgt',
+    'a lone stale pick shows the count, never a blank button');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], ['x', 'y']), '2 valgt',
+    'two stale picks show the count, never a blank button');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [{ id: 'a', name: 'Alpha' }], []), null,
+    'zero selected defers the empty label to the caller');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(
+    [], []), null, 'no items and no selection defers to the caller');
+assert.strictEqual(StandplassFilterWidgets.labelForSelection(null, ['a']), '1 valgt',
+    'no listed items with a selection still counts');
+
 // makeCheckboxDropdown's destroy contract: it removes EVERY listener it
 // registered, not just the root outside-click. Batch-2's shared stevner
 // picker re-wires a dropdown onto a long-lived STATIC button on every
