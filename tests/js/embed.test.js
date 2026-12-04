@@ -124,5 +124,30 @@ var unknownViewIdx = embedSource.indexOf('Ukjent visning for &lt;standplass-resu
 assert.ok(unknownViewIdx !== -1, 'the unknown-view error path exists');
 assert.ok(embedSource.indexOf('attachStyles(shadow, true)', unknownViewIdx) !== -1,
     'the unknown-view path attaches the stylesheets so the error-state footer is styled too');
+// The unknown-view branch paints its error <p> and footer synchronously
+// while attachStyles' <link>s load asynchronously — on a cold cache the
+// host page's typography would flash first. The branch inlines a
+// synchronous critical <style> into the shadow root (scoped there, so
+// nothing leaks to the host page) covering exactly what that state
+// needs: the :host surface/text/font for the <p> and the footer link's
+// own rule. Pinned by source text, same as the wiring pins above.
+var criticalStyleIdx = embedSource.indexOf('var CRITICAL_ERROR_STYLE = \'<style>\'');
+assert.ok(criticalStyleIdx !== -1,
+    'the critical style block for the unknown-view state exists');
+var criticalStyleEnd = embedSource.indexOf('</style>\';', criticalStyleIdx);
+assert.ok(criticalStyleEnd !== -1, 'the critical style block is a closed <style> string');
+var criticalStyle = embedSource.slice(criticalStyleIdx, criticalStyleEnd);
+assert.ok(criticalStyle.indexOf(':host{display:block;') !== -1,
+    'the critical block carries the :host surface/text/font the error <p> renders in');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer{') !== -1,
+    'the critical block styles the footer link');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer:hover{') !== -1,
+    'the critical block carries the footer hover color');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer:focus-visible{') !== -1,
+    'the critical block carries the footer focus ring');
+assert.ok(criticalStyle.indexOf('var(--') === -1,
+    'the critical block uses bare literals — var() would resolve host-page custom properties before the sheets load');
+assert.ok(embedSource.indexOf('shadow.innerHTML = CRITICAL_ERROR_STYLE') !== -1,
+    'the unknown-view branch inlines the critical style into its shadow root');
 
 console.log('embed.test.js: all assertions passed');
