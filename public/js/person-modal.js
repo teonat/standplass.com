@@ -523,6 +523,11 @@ var StandplassPersonModal = (function () {
         }).join('');
 
         var overlapCounts = computeOverlapCounts(pts, metric);
+        // One ring per overlapping KEY: every coincident point used to
+        // emit its own ring at identical coordinates (each stroked in
+        // its own color), so N coincident points just stacked N rings —
+        // the first point with the key marks the cluster once.
+        var ringedKeys = {};
         // Entry → index into the entries array (the table rows carry the
         // same index) for dot↔row linking. A Map built once per render
         // instead of indexOf-per-dot.
@@ -538,8 +543,11 @@ var StandplassPersonModal = (function () {
             // of pointer events entirely (it sits over the plot and would
             // otherwise swallow taps that the resolution layer below
             // should own).
-            var ring = overlapCounts[key] > 1
-                ? '<circle class="person-chart-overlap-ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" fill="none" stroke="' + color + '"/>' : '';
+            var ring = '';
+            if (overlapCounts[key] > 1 && !ringedKeys[key]) {
+                ringedKeys[key] = true;
+                ring = '<circle class="person-chart-overlap-ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" fill="none" stroke="' + color + '"/>';
+            }
             // Selection ring: the visible active indicator, paired to its
             // dot by data-idx. Hidden (opacity 0) until activated.
             var selRing = '<circle class="person-chart-dot-ring" data-idx="' + idx + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="5.5"/>';

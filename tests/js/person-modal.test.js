@@ -312,15 +312,43 @@ assert.ok(html.indexOf('Grovfelt') !== -1 && html.indexOf('Fellesfelt') !== -1, 
 
 // Overlap rings (same-day dots) are classed so CSS can keep them from
 // intercepting pointer events — without this they swallow taps aimed at
-// the dot cluster without ever resolving to anything.
+// the dot cluster without ever resolving to anything. ONE ring per
+// coincident date|value key (the first point's color), never one ring
+// per coincident point — N stacked rings at identical coordinates just
+// thickened the stroke.
 (function () {
     var ovContainer = {};
     StandplassPersonModal.renderChart(ovContainer, [
+        // The two coincident points share the 2025-05-01|90.00 key but
+        // paint different colors (class A @90 → red band, off-ladder
+        // class E → neutral blue), so the single ring's stroke pins
+        // "first point's color".
         { date: '2025-05-01', competition: 'A', discipline: 'Felt', class: 'A', position: 3, score: 240, rankingScore: 90 },
-        { date: '2025-05-01', competition: 'A', discipline: 'Felt', class: 'A', position: 3, score: 240, rankingScore: 90 },
+        { date: '2025-05-01', competition: 'A', discipline: 'Felt', class: 'E', position: 3, score: 240, rankingScore: 90 },
         { date: '2025-06-01', competition: 'B', discipline: 'Felt', class: 'A', position: 3, score: 240, rankingScore: 80 }
     ], 'rankingScore');
     assert.ok(ovContainer.innerHTML.indexOf('person-chart-overlap-ring') !== -1, 'overlap rings carry the pointer-events-none class');
+    assert.strictEqual((ovContainer.innerHTML.match(/class="person-chart-overlap-ring"/g) || []).length, 1,
+        'ONE overlap ring per coincident key, not one per coincident point');
+    assert.strictEqual((ovContainer.innerHTML.match(/<circle/g) || []).length, 7,
+        '3 dots + 3 selection rings + 1 overlap ring');
+    var ringStroke = /<circle class="person-chart-overlap-ring"[^>]*stroke="([^"]+)"/.exec(ovContainer.innerHTML);
+    assert.ok(ringStroke, 'the overlap ring carries a stroke color');
+    assert.strictEqual(ringStroke[1], 'var(--chart-red)',
+        'the single ring wears the first point\'s color (class A @90 → red, not the E-class blue)');
+})();
+
+// A three-point cluster still emits exactly one ring.
+(function () {
+    var triContainer = {};
+    StandplassPersonModal.renderChart(triContainer, [
+        { date: '2025-05-01', competition: 'A', discipline: 'Felt', class: 'A', position: 3, score: 240, rankingScore: 90 },
+        { date: '2025-05-01', competition: 'B', discipline: 'Felt', class: 'A', position: 4, score: 240, rankingScore: 90 },
+        { date: '2025-05-01', competition: 'C', discipline: 'Felt', class: 'A', position: 5, score: 240, rankingScore: 90 },
+        { date: '2025-06-01', competition: 'D', discipline: 'Felt', class: 'A', position: 3, score: 240, rankingScore: 80 }
+    ], 'rankingScore');
+    assert.strictEqual((triContainer.innerHTML.match(/class="person-chart-overlap-ring"/g) || []).length, 1,
+        'a three-point cluster emits one ring, not three stacked rings');
 })();
 
 // findNearestPoint: nearest-point tap/hover resolution in viewBox units —
