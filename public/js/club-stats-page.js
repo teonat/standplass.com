@@ -1366,6 +1366,13 @@ var StandplassClubStats = (function () {
         var toplistSort = {};
         var toplistHidden = {};
         var toplistSpecs = {};
+        // The live state object per toplist table — drilldownState's
+        // pattern: wirePicker captures the state OBJECT at wire time
+        // and reads it on every interaction (checkbox states, the
+        // onToggle merge base), so the column-toggle path must refresh
+        // its properties in place, never hand wiring a fresh snapshot
+        // (an open panel would toggle against stale values).
+        var toplistLiveStates = {};
         // Drilldown table interactivity (session-only): sort and
         // column-picker choices per table id plus the spec each table
         // last rendered with (rebuilt every renderDrilldown, consumed by
@@ -1683,8 +1690,15 @@ var StandplassClubStats = (function () {
                     return spec;
                 })()
             ]);
+            var aria = ariaLabel || (title + ' ' + activeYear);
+            // The spec carries rows + ariaLabel too: the column-toggle
+            // path re-renders the card's table surgically from this
+            // spec (rerenderToplistTable), which needs the same inputs
+            // renderTable got here.
             toplistSpecs[id] = {
                 columns: columns,
+                rows: rows,
+                ariaLabel: aria,
                 defaultSort: { key: valueKey, dir: 'desc' },
                 picker: { buttonLabel: 'Kolonner', toolbar: false }
             };
@@ -1692,18 +1706,7 @@ var StandplassClubStats = (function () {
                 title: title,
                 rows: rows,
                 picker: true,
-                tableHtml: StandplassDataTable.renderTable(id, {
-                    columns: columns,
-                    rows: rows,
-                    ariaLabel: ariaLabel || (title + ' ' + activeYear),
-                    defaultSort: { key: valueKey, dir: 'desc' },
-                    picker: { buttonLabel: 'Kolonner', toolbar: false }
-                }, {
-                    sort: toplistSort[id] || null,
-                    hidden: toplistHidden[id] || {},
-                    runtimeHidden: [],
-                    widthTier: null
-                }),
+                tableHtml: StandplassDataTable.renderTable(id, toplistSpecs[id], toplistState(id)),
                 cardClass: 'club-stats-toplist'
             });
         }
@@ -1950,6 +1953,68 @@ var StandplassClubStats = (function () {
             wireToplists();
         }
 
+        function toplistState(tid) {
+            var s = toplistLiveStates[tid];
+            if (!s) {
+                s = toplistLiveStates[tid] = { sort: null, hidden: {}, runtimeHidden: [], widthTier: null };
+            }
+            s.sort = toplistSort[tid] || null;
+            s.hidden = toplistHidden[tid] || {};
+            s.runtimeHidden = [];
+            s.widthTier = null;
+            return s;
+        }
+
+        function rerenderToplistTable(tid) {
+            // Surgical: replace only the toggled card's table element
+            // with a BARE table (columns/rows/ariaLabel/defaultSort
+            // only — no picker, no wrapClass) — re-wrapping would nest
+            // scroll regions (rung-1 lesson) and re-emitting a toolbar
+            // would duplicate the card header's Kolonner button. The
+            // reduced re-wire leaves the header button's live wiring
+            // (and an open dropdown panel) untouched — the drilldown's
+            // rerenderDrilldownTable pattern; the panel stays correct
+            // because toplistState() refreshes the state object that
+            // wiring captured.
+            var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
+            if (!tableEl || !toplistSpecs[tid]) { return; }
+            var spec = toplistSpecs[tid];
+            tableEl.outerHTML = StandplassDataTable.renderTable(tid, {
+                columns: spec.columns,
+                rows: spec.rows,
+                ariaLabel: spec.ariaLabel,
+                defaultSort: spec.defaultSort
+            }, toplistState(tid));
+            wireToplistTable(tid, false);
+        }
+
+        function wireToplistTable(tid, initialWire) {
+            var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
+            if (!tableEl || !toplistSpecs[tid]) { return; }
+            var spec = toplistSpecs[tid];
+            // The reduced re-wire carries only what the sort path reads
+            // (columns for defaultDir, defaultSort for flip state) — no
+            // picker, so the header button's existing wiring stays
+            // untouched (wireDrilldownTable's rule).
+            var wireSpec = initialWire ? spec : { columns: spec.columns, defaultSort: spec.defaultSort };
+            var root = tableEl.closest('.ranking-card') || contentEl;
+            StandplassDataTable.wireTable(root, tid, wireSpec, {
+                onSortChange: function (sort) {
+                    toplistSort[tid] = sort;
+                    renderToplists();
+                    // Same focus-restoration convention as the top-3
+                    // mode buttons: the clicked button was destroyed
+                    // with the re-render.
+                    var btn = contentEl.querySelector('table[data-dt-id="' + tid + '"] .dt-sort-btn[data-dt-sort="' + sort.key + '"]');
+                    if (btn) { btn.focus(); }
+                },
+                onColumnsChange: function (hidden) {
+                    toplistHidden[tid] = hidden;
+                    rerenderToplistTable(tid);
+                }
+            }, toplistState(tid));
+        }
+
         function wireToplists() {
             // Wire each rendered toplist for sorting + the column picker.
             // The old tables' listeners die with the innerHTML
@@ -1959,28 +2024,8 @@ var StandplassClubStats = (function () {
             // cards under contentEl, only the card scope keeps each
             // table on its own Kolonner button.
             Object.keys(toplistSpecs).forEach(function (tid) {
-                var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
-                if (!tableEl) { return; }
-                StandplassDataTable.wireTable(tableEl.closest('.ranking-card') || contentEl, tid, toplistSpecs[tid], {
-                    onSortChange: function (sort) {
-                        toplistSort[tid] = sort;
-                        renderToplists();
-                        // Same focus-restoration convention as the top-3
-                        // mode buttons: the clicked button was destroyed
-                        // with the re-render.
-                        var btn = contentEl.querySelector('table[data-dt-id="' + tid + '"] .dt-sort-btn[data-dt-sort="' + sort.key + '"]');
-                        if (btn) { btn.focus(); }
-                    },
-                    onColumnsChange: function (hidden) {
-                        toplistHidden[tid] = hidden;
-                        renderToplists();
-                    }
-                }, {
-                    sort: toplistSort[tid] || null,
-                    hidden: toplistHidden[tid] || {},
-                    runtimeHidden: [],
-                    widthTier: null
-                });
+                if (!contentEl.querySelector('table[data-dt-id="' + tid + '"]')) { return; }
+                wireToplistTable(tid, true);
             });
         }
 

@@ -1415,4 +1415,37 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'the id-sets come from the same resolver the row canonicalization uses');
 })();
 
+// ── Source-scan pins: the toplist picker survives column toggles ──────
+// onColumnsChange re-renders only the toggled card's table — the
+// drilldown's surgical pattern (rerenderDrilldownTable) — so the card
+// header's Kolonner button and its open dropdown panel survive every
+// column check. The sort path keeps its full re-render.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+    var wireTableIdx = src.indexOf('function wireToplistTable');
+    assert.ok(wireTableIdx !== -1, 'wireToplistTable exists');
+    var changeIdx = src.indexOf('onColumnsChange: function (hidden) {', wireTableIdx);
+    assert.ok(changeIdx !== -1, 'the toplist wiring wires onColumnsChange');
+    var changeEnd = src.indexOf('},', changeIdx);
+    var changeBody = src.slice(changeIdx, changeEnd);
+    assert.ok(changeBody.indexOf('rerenderToplistTable(tid)') !== -1,
+        'onColumnsChange re-renders the toggled card surgically');
+    assert.ok(changeBody.indexOf('renderToplists()') === -1,
+        'onColumnsChange no longer calls the full renderToplists()');
+    var rerenderIdx = src.indexOf('function rerenderToplistTable');
+    assert.ok(rerenderIdx !== -1, 'rerenderToplistTable exists');
+    assert.ok(src.indexOf('wireToplistTable(tid, false)', rerenderIdx) !== -1,
+        'the surgical re-render re-wires the toggled card');
+    assert.ok(src.indexOf('{ columns: spec.columns, defaultSort: spec.defaultSort }', wireTableIdx) !== -1,
+        'the reduced re-wire carries no picker opt');
+    // The toggled card's table re-renders from the spec toplistCard
+    // recorded — bare table, no picker, no wrapClass (the drilldown's
+    // bare-table rule).
+    assert.ok(src.indexOf('ariaLabel: spec.ariaLabel', rerenderIdx) !== -1,
+        'the surgical render is a bare table from the recorded spec');
+})();
+
 console.log('club-stats.test.js: all tests passed');
