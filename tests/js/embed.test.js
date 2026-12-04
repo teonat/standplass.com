@@ -116,13 +116,51 @@ assert.ok(embedSource.indexOf("'&r=' + encodeURIComponent(window.location.origin
     'the beacon passes the embedding page\'s origin as r= — GoatCounter\'s /count reads the referrer from the r param only, never the Referer header');
 var appendFooterIdx = embedSource.indexOf('function appendFooter');
 assert.ok(appendFooterIdx !== -1, 'appendFooter exists (footer wiring)');
-assert.ok(embedSource.indexOf('window.location.hostname === \'standplass.com\'', appendFooterIdx) !== -1,
-    'appendFooter never renders the footer on the site\'s own domain');
+// --- Anchored own-domain predicate (source-scan) ------------------------
+// Both own-domain checks in embed.js use the anchored regex
+// site-chrome.js uses (/^standplass\.com$/.test(hostname)) instead of
+// plain === equality — identical semantics, one idiom shared across
+// the two files, which stay otherwise independent. Pinned at both
+// sites: countPath's skip list and appendFooter's guard.
+var OWN_DOMAIN_RE = '/^standplass\\.com$/';
+var countPathIdx = embedSource.indexOf('function countPath');
+assert.ok(countPathIdx !== -1, 'countPath exists');
+assert.ok(embedSource.indexOf(OWN_DOMAIN_RE + '.test(hostname)', countPathIdx) !== -1,
+    'countPath skips the own domain with the anchored predicate');
+assert.ok(embedSource.indexOf(OWN_DOMAIN_RE + '.test(window.location.hostname)', appendFooterIdx) !== -1,
+    'appendFooter never renders the footer on the site\'s own domain (anchored predicate)');
+assert.strictEqual(embedSource.split(OWN_DOMAIN_RE + '.test(').length - 1, 2,
+    'exactly two own-domain checks in embed.js, both anchored');
 assert.strictEqual((embedSource.match(/appendFooter\(/g) || []).length, 4,
     'appendFooter: one definition + three call sites (unknown-view, normal, load-failure)');
 var unknownViewIdx = embedSource.indexOf('Ukjent visning for &lt;standplass-results&gt;');
 assert.ok(unknownViewIdx !== -1, 'the unknown-view error path exists');
 assert.ok(embedSource.indexOf('attachStyles(shadow, true)', unknownViewIdx) !== -1,
     'the unknown-view path attaches the stylesheets so the error-state footer is styled too');
+// The unknown-view branch paints its error <p> and footer synchronously
+// while attachStyles' <link>s load asynchronously — on a cold cache the
+// host page's typography would flash first. The branch inlines a
+// synchronous critical <style> into the shadow root (scoped there, so
+// nothing leaks to the host page) covering exactly what that state
+// needs: the :host surface/text/font for the <p> and the footer link's
+// own rule. Pinned by source text, same as the wiring pins above.
+var criticalStyleIdx = embedSource.indexOf('var CRITICAL_ERROR_STYLE = \'<style>\'');
+assert.ok(criticalStyleIdx !== -1,
+    'the critical style block for the unknown-view state exists');
+var criticalStyleEnd = embedSource.indexOf('</style>\';', criticalStyleIdx);
+assert.ok(criticalStyleEnd !== -1, 'the critical style block is a closed <style> string');
+var criticalStyle = embedSource.slice(criticalStyleIdx, criticalStyleEnd);
+assert.ok(criticalStyle.indexOf(':host{display:block;') !== -1,
+    'the critical block carries the :host surface/text/font the error <p> renders in');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer{') !== -1,
+    'the critical block styles the footer link');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer:hover{') !== -1,
+    'the critical block carries the footer hover color');
+assert.ok(criticalStyle.indexOf('.sp-embed-footer:focus-visible{') !== -1,
+    'the critical block carries the footer focus ring');
+assert.ok(criticalStyle.indexOf('var(--') === -1,
+    'the critical block uses bare literals — var() would resolve host-page custom properties before the sheets load');
+assert.ok(embedSource.indexOf('shadow.innerHTML = CRITICAL_ERROR_STYLE') !== -1,
+    'the unknown-view branch inlines the critical style into its shadow root');
 
 console.log('embed.test.js: all assertions passed');

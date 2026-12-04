@@ -158,10 +158,13 @@ var StandplassEmbed = (function () {
     // dev hosts, so the localhost embed-check rig never pollutes real
     // usage numbers. The hostname is where the page genuinely runs,
     // which is exactly what the count is meant to record -- knowing who
-    // embeds us, not gating anything on the answer.
+    // embeds us, not gating anything on the answer. The own-domain
+    // check uses the anchored /^standplass\.com$/ form site-chrome.js
+    // uses: same semantics, one shared idiom across the two files,
+    // which otherwise stay independent.
     function countPath(hostname, view) {
         if (!hostname
-            || hostname === 'standplass.com'
+            || /^standplass\.com$/.test(hostname)
             || hostname === 'localhost'
             || hostname === '::1'
             || hostname === '[::1]'
@@ -187,6 +190,30 @@ var StandplassEmbed = (function () {
         return '<a class="sp-embed-footer" href="' + href + '" target="_blank" rel="noopener">Powered by standplass.com</a>';
     }
 
+    // Critical CSS for the unknown-view error state: that branch paints
+    // its <p> and footer synchronously, but attachStyles' <link>s load
+    // asynchronously, so on a cold cache the error message and footer
+    // would first flash in the HOST page's typography. This block,
+    // inlined into that branch's shadow root, holds the line until the
+    // real sheets arrive -- it repeats the light-mode defaults of the
+    // :host and .sp-embed-footer rules in styles.css, which re-declare
+    // every property and sit later in the same shadow tree, so they
+    // take over completely once parsed. Bare literals, not var()
+    // fallbacks: the vars are only defined by the async sheets, and
+    // until then a host page's own :root custom properties would
+    // inherit into the shadow tree and var(--text, ...) would resolve
+    // to the HOST's value -- the exact leak this block exists to plug.
+    var CRITICAL_ERROR_STYLE = '<style>'
+        + ':host{display:block;background:#f6f3ea;color:#1c1f26;'
+        + "font-family:'Inter',system-ui,sans-serif;}"
+        + '.sp-embed-footer{display:block;margin-top:1.25rem;text-align:center;'
+        + 'font-size:0.75rem;color:#6b6558;text-decoration:none;}'
+        + '.sp-embed-footer:hover{color:#c1272d;text-decoration:underline;'
+        + 'text-underline-offset:2px;}'
+        + '.sp-embed-footer:focus-visible{outline:2px solid #c1272d;'
+        + 'outline-offset:2px;}'
+        + '</style>';
+
     // Appends the attribution link into a shadow-tree node. Called from
     // every mount point inside the custom element's connectedCallback --
     // the unknown-view early return, the normal .then, and the
@@ -199,7 +226,7 @@ var StandplassEmbed = (function () {
     // insertAdjacentHTML (an Element method), and appendChild of the
     // template's fragment inserts the <a> with no wrapper node.
     function appendFooter(parent, view) {
-        if (window.location.hostname === 'standplass.com') { return; }
+        if (/^standplass\.com$/.test(window.location.hostname)) { return; }
         var tpl = document.createElement('template');
         tpl.innerHTML = footerMarkup(view);
         parent.appendChild(tpl.content);
@@ -374,14 +401,17 @@ var StandplassEmbed = (function () {
 
                 if (!VIEWS[view]) {
                     var shadow = el.attachShadow({ mode: 'open' });
-                    shadow.innerHTML = '<p>Ukjent visning for &lt;standplass-results&gt;: "'
+                    shadow.innerHTML = CRITICAL_ERROR_STYLE
+                        + '<p>Ukjent visning for &lt;standplass-results&gt;: "'
                         + esc(view || '(mangler)') + '". Gyldige verdier: ' + Object.keys(VIEWS).join(', ') + '.</p>';
                     appendFooter(shadow, view);
                     // The error state gets the stylesheets too, so the footer
                     // (and the message above it) render with the embed's own
-                    // typography instead of the host page's. Fire-and-forget:
-                    // attachStyles resolves even when a sheet fails to load,
-                    // and there is nothing to do after.
+                    // typography instead of the host page's -- the inline
+                    // critical block above only covers the cold-cache window
+                    // until these parse. Fire-and-forget: attachStyles
+                    // resolves even when a sheet fails to load, and there is
+                    // nothing to do after.
                     attachStyles(shadow, true);
                     return;
                 }
