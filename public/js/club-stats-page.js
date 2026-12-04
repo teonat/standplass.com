@@ -1105,7 +1105,6 @@ var StandplassClubStats = (function () {
                 var labelY;
                 if (i === 0) {
                     labelY = d.y - 8;
-                    if (labelY < lastAboveY + 10) { labelY = lastAboveY - 1; }
                     lastAboveY = labelY;
                 } else {
                     labelY = d.y + 13;
