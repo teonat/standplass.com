@@ -1607,15 +1607,21 @@ var StandplassClubStats = (function () {
                     return spec;
                 })()
             ]);
-            toplistSpecs[id] = { columns: columns, defaultSort: { key: valueKey, dir: 'desc' } };
+            toplistSpecs[id] = {
+                columns: columns,
+                defaultSort: { key: valueKey, dir: 'desc' },
+                picker: { buttonLabel: 'Kolonner', toolbar: false }
+            };
             return buildTableCard({
                 title: title,
                 rows: rows,
+                picker: true,
                 tableHtml: StandplassDataTable.renderTable(id, {
                     columns: columns,
                     rows: rows,
                     ariaLabel: ariaLabel || (title + ' ' + activeYear),
-                    defaultSort: { key: valueKey, dir: 'desc' }
+                    defaultSort: { key: valueKey, dir: 'desc' },
+                    picker: { buttonLabel: 'Kolonner', toolbar: false }
                 }, {
                     sort: toplistSort[id] || null,
                     hidden: toplistHidden[id] || {},
@@ -1863,13 +1869,17 @@ var StandplassClubStats = (function () {
         }
 
         function wireToplists() {
-            // Wire each rendered toplist for sorting. The old tables'
-            // listeners die with the innerHTML replacement, so no
-            // destroy() bookkeeping is needed here (no picker, no
-            // matchMedia tiers on toplists).
+            // Wire each rendered toplist for sorting + the column picker.
+            // The old tables' listeners die with the innerHTML
+            // replacement, so no destroy() bookkeeping is needed here
+            // (no matchMedia tiers on toplists). Root is each table's
+            // own card — the drilldown rule: with several pickered
+            // cards under contentEl, only the card scope keeps each
+            // table on its own Kolonner button.
             Object.keys(toplistSpecs).forEach(function (tid) {
-                if (!contentEl.querySelector('table[data-dt-id="' + tid + '"]')) { return; }
-                StandplassDataTable.wireTable(contentEl, tid, toplistSpecs[tid], {
+                var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
+                if (!tableEl) { return; }
+                StandplassDataTable.wireTable(tableEl.closest('.ranking-card') || contentEl, tid, toplistSpecs[tid], {
                     onSortChange: function (sort) {
                         toplistSort[tid] = sort;
                         renderToplists();
