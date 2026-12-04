@@ -285,6 +285,19 @@ assert.ok(tpSrc.indexOf("tableWrapEl.addEventListener('scroll'") < 0,
 assert.ok(tpSrc.indexOf('card.scrollTop = prevScroll') >= 0,
     'a full re-render restores the scroll position (no snap-to-top per page)');
 
+// ── compact widget: a fetch start clears the previous year's rows ────
+// fetchYear swaps in the "Laster…" placeholder but used to leave the
+// old year's widgetRows in place — the matchMedia tier-flip handler
+// re-renders whenever widgetRows is non-empty, so a width flip
+// mid-fetch painted the old year's rows. The rows now clear with the
+// placeholder (and the empty/error paths keep their own clears).
+var fetchYearIdx = tpSrc.indexOf('function fetchYear()');
+assert.ok(fetchYearIdx >= 0, 'the compact widget has its own fetchYear');
+var fetchClearIdx = tpSrc.indexOf('widgetRows = [];', fetchYearIdx);
+var fetchLaterIdx = tpSrc.indexOf('Laster…</p>', fetchYearIdx);
+assert.ok(fetchClearIdx >= 0 && fetchLaterIdx >= 0 && fetchClearIdx < fetchLaterIdx,
+    'fetch start clears widgetRows before the Laster… placeholder lands');
+
 // ── picker-facing labels must be plain text (review I1) ───────────────
 // labelRaw headers (the visually-hidden Detaljer span) would otherwise
 // list as literal HTML soup in the Kolonner dropdown.

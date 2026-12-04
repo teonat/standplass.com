@@ -167,6 +167,12 @@ var StandplassTerminlistePage = (function () {
             if (currentAbort) { currentAbort.abort(); }
             currentAbort = new AbortController();
             var thisAbort = currentAbort;
+            // Clear the previous year's rows together with the
+            // placeholder: the tier-flip handler re-renders whenever
+            // widgetRows is non-empty, so a width flip mid-fetch would
+            // otherwise paint the OLD year's rows under the new year's
+            // button.
+            widgetRows = [];
             tableWrapEl.innerHTML = '<p class="ranking-status-msg">Laster…</p>';
             var url = StandplassTerminlistePage.buildCompetitionListUrl({
                 pageIndex: 0, pageSize: 15, fra: selectedYear + '-01-01', til: selectedYear + '-12-31', orgIds: [orgId]

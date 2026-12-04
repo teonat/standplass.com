@@ -1141,6 +1141,53 @@ assert.strictEqual(CS.isLuftDiscipline(''), false);
     assert.strictEqual(series2[0].avg, 37.3, 'avg rounds to 1 decimal (37.25 → 37.3)');
 })();
 
+// computeAgeSeries idSet: merged-account birthyear fallback across
+// sibling ids. The age walk's rows are canonicalized (a merged
+// skyting.no account collapses to one id), but the birthyears files
+// key on whatever id the scraped rows carried — the birthyear can sit
+// under an OLD id. Optional 4th param (personId → the person's alias
+// ids, own id included or not — own is always checked first):
+// own id's birthyear wins; the first sibling id with one is the
+// fallback; no birthyear anywhere → the shooter stays excluded —
+// never invented.
+(function () {
+    var rowsByYear = [{ year: 2026, rows: [
+        { personId: 'new', discipline: 'Finfelt' }
+    ]}];
+
+    // Own id wins over a sibling's (different) birthyear.
+    var ownWins = CS.computeAgeSeries(rowsByYear, {}, { new: 2010, old: 2000 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(ownWins[0].count, 1);
+    assert.strictEqual(ownWins[0].avg, 16, 'own id birthyear wins (2010), not the sibling\'s 2000');
+
+    // Sibling fallback: own id absent from the map entirely.
+    var sibFalls = CS.computeAgeSeries(rowsByYear, {}, { old: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(sibFalls[0].count, 1, 'a sibling-recorded birthyear admits the shooter');
+    assert.strictEqual(sibFalls[0].avg, 16, 'age computed from the sibling\'s birthyear');
+
+    // Own id polled but null ("API has none") also falls back — the
+    // old id's recorded value is the same human's real birthyear.
+    var nullFalls = CS.computeAgeSeries(rowsByYear, {}, { new: null, old: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(nullFalls[0].count, 1, 'own-null falls back to the sibling\'s value');
+
+    // First sibling with a value wins when an earlier one is null.
+    var firstSib = CS.computeAgeSeries(rowsByYear, {}, { old1: null, old2: 2010 },
+        { new: ['new', 'old1', 'old2'] });
+    assert.strictEqual(firstSib[0].avg, 16, 'a null sibling is skipped for the next one with a birthyear (old2\'s 2010)');
+
+    // Absent everywhere → the shooter stays excluded, the year omitted.
+    var absent = CS.computeAgeSeries(rowsByYear, {}, { someoneElse: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(absent.length, 0, 'no birthyear anywhere → the series stays absent');
+
+    // No idSet at all → today's behavior: only the row's own id is read.
+    var noSet = CS.computeAgeSeries(rowsByYear, {}, { old: 2010 });
+    assert.strictEqual(noSet.length, 0, 'without idSet, sibling-only birthyears stay unused');
+})();
+
 // formatAgeValue: 1 decimal, trailing .0 trimmed.
 assert.strictEqual(CS.formatAgeValue(47), '47');
 assert.strictEqual(CS.formatAgeValue(47.5), '47.5');
@@ -1327,6 +1374,14 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'the retired størst-økning card is fully gone');
     assert.ok(src.indexOf("Ingen mesterskapsgull i '") !== -1,
         'empty scope renders the message-only card');
+    // The age-series walk passes alias id-sets to computeAgeSeries, so
+    // a birthyear recorded under a merged account's old id still
+    // admits the (canonicalized) shooter to the age stats.
+    assert.ok(src.indexOf('aliasIdSetsFor(rowsByYear)') !== -1
+        && src.indexOf('function aliasIdSetsFor') !== -1,
+        'the age-series caller passes per-person alias id-sets (the resolver\'s full id-set)');
+    assert.ok(src.indexOf('aliasResolver.resolve(pid).ids') !== -1,
+        'the id-sets come from the same resolver the row canonicalization uses');
 })();
 
 console.log('club-stats.test.js: all tests passed');
