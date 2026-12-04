@@ -174,11 +174,15 @@ var StandplassFilterWidgets = (function () {
     // Wires up a checkbox dropdown (click-outside, Escape, rebuild).
     // cfg: { btn, panel, list, clearAllBtn, getItems(), getSelected(), labelNone,
     //        labelEmpty?, onToggle(id, name, checked), onClearAll(), searchable?,
-    //        selectAllBtn?, onSelectAll()? }
+    //        selectAllBtn?, onSelectAll(ids)? }
     // selectAllBtn/onSelectAll and labelEmpty are opt-in additions:
     // a dropdown that offers a bulk tick-all action passes both, and
     // one whose zero-ticked state is meaningful passes labelEmpty so
     // the closed button doesn't claim the unfiltered label.
+    // onSelectAll receives the normalized id array of the dropdown's
+    // own items — the widget owns the extraction, so every consumer
+    // stores the array directly (never a shape different from
+    // onToggle's).
     // Returns: { rebuild(), destroy() } -- destroy() removes every
     // listener this wiring registered (btn click, panel Escape keydown,
     // clear-all click, and the root-node outside-click listener, which
@@ -329,7 +333,7 @@ var StandplassFilterWidgets = (function () {
         cfg.clearAllBtn.addEventListener('click', onClearAllClick);
 
         function onSelectAllClick() {
-            cfg.onSelectAll();
+            cfg.onSelectAll(cfg.getItems().map(function (item) { return item.id; }));
         }
         if (cfg.selectAllBtn && cfg.onSelectAll) {
             cfg.selectAllBtn.addEventListener('click', onSelectAllClick);

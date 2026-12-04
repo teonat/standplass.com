@@ -422,17 +422,10 @@ assert.strictEqual(mcol('club').cell({ isTeam: true, lag: 'GPK 1', club: null, n
 assert.strictEqual(mcol('club').cell({ isTeam: true, lag: null, club: null, name: 'GPK 1' }), 'GPK',
     'memberless team rows keep the derived club display');
 
-// ── toItemIds: select-all stores ids, never label objects ───────────────
-// The mesterskapstype dropdown's items carry {id, name} objects (the
-// NM/DM/KM labels); every other dropdown's raw items are the ids
-// themselves. "Merk alle" must store ids either way — review finding:
-// objects in the filter state matched zero rows and serialized as
-// [object Object] into the URL.
-assert.deepStrictEqual(MP.toItemIds(['nm', 'dm']), ['nm', 'dm'],
-    'string items are ids already');
-assert.deepStrictEqual(MP.toItemIds([{ id: 'nm', name: 'NM' }, { id: 'dm', name: 'DM' }]),
-    ['nm', 'dm'], 'object items reduce to their ids');
-assert.deepStrictEqual(MP.toItemIds([]), []);
+// ── toItemIds is deleted: select-all normalization (source-scan pin) ──
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items, so the page's handlers take the array directly — the
+// hand-rolled extraction (and its export) is gone.
 
 // ── Ruling 12: region-filter availability is per view ────────────────
 // An nm-only view carries neither region field, so both region
@@ -503,5 +496,16 @@ assert.ok(grenLoadAt !== -1, 'setGren ends in load()');
 var setGrenBody = mpSrc.slice(setGrenAt, grenLoadAt);
 assert.ok(setGrenBody.indexOf('syncUrl();') !== -1,
     'setGren syncs the URL (the param cleanup) before load');
+
+// ── select-all normalization (source-scan pin) ──────────────────────
+// makeCheckboxDropdown's select-all passes the normalized id array of
+// its items — the page's handlers take the array directly, and the
+// hand-rolled toItemIds extraction (and its export) is gone.
+assert.ok(mpSrc.indexOf('toItemIds') === -1,
+    'toItemIds is deleted — the widget owns the id extraction');
+assert.ok(mpSrc.indexOf('onSelectAll: function (ids)') !== -1,
+    'the dropdown select-all handlers take the passed id array');
+assert.ok(mpSrc.indexOf('filters[selKey] = ids;') !== -1,
+    'select-all stores the passed array in the filter state');
 
 console.log('mesterskap-page.test.js: all assertions passed');

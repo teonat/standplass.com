@@ -165,4 +165,34 @@ var dd2 = makeTestDropdown();
 assert.strictEqual(countListeners(ddBtn, 'click'), 1, 're-wiring after destroy adds exactly one listener again');
 dd2.destroy();
 
+// makeCheckboxDropdown's select-all passes the normalized id array
+// of its items to onSelectAll — the widget owns the extraction, so a
+// future label-object dropdown can't store a shape different from
+// onToggle's (contract change: every consumer takes the array
+// directly).
+var saRoot = fakeDropdownEl();
+var saBtn = fakeDropdownEl();
+saBtn.getRootNode = function () { return saRoot; };
+saBtn.parentElement = { contains: function () { return false; } };
+var saPanel = fakeDropdownEl();
+var saList = fakeDropdownEl();
+var saClearAll = fakeDropdownEl();
+var saSelectAll = fakeDropdownEl();
+var saGotIds = 'not called';
+StandplassFilterWidgets.makeCheckboxDropdown({
+    btn: saBtn, panel: saPanel, list: saList, clearAllBtn: saClearAll,
+    selectAllBtn: saSelectAll,
+    labelNone: 'Ingen',
+    getItems: function () {
+        return [{ id: 'nm', name: 'NM' }, { id: 'dm', name: 'DM' }, { id: 'km', name: 'KM' }];
+    },
+    getSelected: function () { return []; },
+    onToggle: function () {},
+    onClearAll: function () {},
+    onSelectAll: function (ids) { saGotIds = ids; }
+});
+saSelectAll.listeners.click[0]();
+assert.deepStrictEqual(saGotIds, ['nm', 'dm', 'km'],
+    'select-all passes the items\' id array to onSelectAll');
+
 console.log('filter-widgets.test.js: all assertions passed');
