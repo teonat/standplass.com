@@ -782,13 +782,13 @@ class IterMestereTest(unittest.TestCase):
             {'scope': 'km', 'lag': True, 'medal': 'Bronse',
              'personId': 'new', 'name': 'Lagskytter 1',
              'club': 'Klub A', 'year': 2024,
-             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse',
-             'podiumId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse'},
+             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse/Klub A 1',
+             'podiumId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse/Klub A 1'},
             {'scope': 'km', 'lag': True, 'medal': 'Bronse',
              'personId': 'p3', 'name': 'Lagskytter 2',
              'club': 'Klub C', 'year': 2024,
-             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse',
-             'podiumId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse'},
+             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse/Klub A 1',
+             'podiumId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse/Klub A 1'},
             # nm individual.
             {'scope': 'nm', 'lag': False, 'medal': 'Gull',
              'personId': 'p2', 'name': 'Sølvskytter',
@@ -798,8 +798,8 @@ class IterMestereTest(unittest.TestCase):
             {'scope': 'dm', 'lag': True, 'medal': 'Sølv',
              'personId': 'p4', 'name': 'Deltaker',
              'club': 'Klub D', 'year': 2023,
-             'teamId': 'dm-bane-2023/dmLag/25m finpistol/Lag/Sølv',
-             'podiumId': 'dm-bane-2023/dmLag/25m finpistol/Lag/Sølv'},
+             'teamId': 'dm-bane-2023/dmLag/25m finpistol/Lag/Sølv/Klub D 1',
+             'podiumId': 'dm-bane-2023/dmLag/25m finpistol/Lag/Sølv/Klub D 1'},
         ])
 
     def _write_shared_comp(self):
@@ -832,14 +832,60 @@ class IterMestereTest(unittest.TestCase):
     def test_team_id_is_stable_across_branch_files(self):
         # One real championship is listed in both the felt and the
         # bane mestere file — still one team podium, so teamId must
-        # not include the branch or the year.
+        # not include the branch or the year. The team name is part
+        # of the identity and is the same in both listings of every
+        # real cross-branch duplicate (data-checked), so the dedupe
+        # still collapses them.
         self._write_shared_comp()
         rows = [row for row in iter_mestere(self.root, self.alias_map)
                 if row['personId'] == 'p9']
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]['teamId'], rows[1]['teamId'])
         self.assertEqual(rows[0]['teamId'],
-                         'shared-comp/kmLag/25m hurtig revolver/Å/Gull')
+                         'shared-comp/kmLag/25m hurtig revolver/Å/Gull/'
+                         'Laget 1')
+
+    def test_same_club_same_medal_teams_stay_two_medals(self):
+        # Two distinct teams from the same club tied on the same
+        # medal in one class: the team name is part of teamId, so
+        # they stay two medals at club level instead of collapsing
+        # into one podium. No current data hits this (0 Lag groups
+        # have a duplicated medal) — latent.
+        comp = {'compId': 'tie-comp', 'date': '2025-09-01',
+                'title': 'KM felt', 'organizer': 'NSF',
+                'region': 'r', 'distrikt': 'd',
+                'kmLag': [{'ovelse': 'Grovfelt', 'klasse': 'Lag',
+                           'podium': [
+                               {'medal': 'Gull', 'team': 'Klub A 1',
+                                'sum': 900,
+                                'members': [
+                                    {'name': 'Lagskytter 1',
+                                     'personId': 't1', 'club': 'Klub A',
+                                     'sum': 300}],
+                                'club': 'Klub A'},
+                               {'medal': 'Gull', 'team': 'Klub A 2',
+                                'sum': 890,
+                                'members': [
+                                    {'name': 'Lagskytter 2',
+                                     'personId': 't2', 'club': 'Klub A',
+                                     'sum': 295}],
+                                'club': 'Klub A'}]}]}
+        with open(os.path.join(self.root, 'felt', 'mestere-2025.json'),
+                  'w', encoding='utf-8') as f:
+            json.dump({'year': 2025, 'comps': [comp]}, f)
+        rows = [row for row in iter_mestere(self.root, self.alias_map)
+                if row['teamId'] is not None
+                and row['teamId'].startswith('tie-comp/')]
+        self.assertEqual(sorted(row['teamId'] for row in rows),
+                         ['tie-comp/kmLag/Grovfelt/Lag/Gull/Klub A 1',
+                          'tie-comp/kmLag/Grovfelt/Lag/Gull/Klub A 2'])
+        clubs = build_clubs_artifact([], [], {}, rows, date(2026, 12, 6))
+        self.assertEqual(clubs['klubber']['Klub A']['medaljer'], {
+            'gull': 2, 'solv': 0, 'bronse': 0,
+            'nm': {'i': 0, 'l': 0},
+            'dm': {'i': 0, 'l': 0},
+            'km': {'i': 0, 'l': 2},
+        })
 
     def test_cross_branch_duplicate_podiums_count_once(self):
         # The duplicated listing must not double-count the medals at
@@ -1110,6 +1156,30 @@ class BuildClubsArtifactTest(unittest.TestCase):
                           teamId='c/kmLag/Grovfelt/Lag/Gull')]
         artifact = build_clubs_artifact([], [], {}, rows, self.today)
         self.assertEqual(artifact['klubber'], {})
+
+    def test_null_person_never_counts_as_club_active(self):
+        # A row without a personId still counts as a starter and a
+        # topp3 for the club, but never as an active person — None
+        # must not land in the aktive sets (build_persons_artifact
+        # skips falsy ids the same way). No current data has nulls —
+        # latent guard.
+        entries = [
+            artifact_entry('p1', '2026-06-01', 2026, 'felt', name='Anne',
+                           position=1, score=100.0, compId='c1'),
+            artifact_entry(None, '2026-07-01', 2026, 'felt',
+                           name='Navnløs', position=2, score=90.0,
+                           compId='c1'),
+            # Outside the w12 window (2025-12-06..2026-12-06) — the
+            # guard must hold for tot and w12 alike.
+            artifact_entry(None, '2025-06-01', 2025, 'bane',
+                           name='Navnløs', position=3, score=80.0,
+                           compId='c2'),
+        ]
+        artifact = build_clubs_artifact(entries, [], {}, [], self.today)
+        self.assertEqual(artifact['klubber']['Klub A']['tot'],
+                         {'aktive': 1, 'starter': 3, 'topp3': 3})
+        self.assertEqual(artifact['klubber']['Klub A']['w12'],
+                         {'aktive': 1, 'starter': 2, 'topp3': 2})
 
 
 class BuildPersonsArtifactTest(unittest.TestCase):

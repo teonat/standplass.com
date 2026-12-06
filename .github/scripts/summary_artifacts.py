@@ -466,16 +466,19 @@ def iter_mestere(data_dir, alias_map):
     Each row: {scope 'nm'|'dm'|'km', lag bool, medal
     'Gull'|'Sølv'|'Bronse', personId, name, club, year, teamId,
     podiumId}. teamId is None on individual rows; on team rows it
-    identifies the podium (compId/section/øvelse/klasse/medal) so
-    every member row of one team carries the same identity —
-    deliberately without the branch or year, because the same
-    championship can be listed in both the felt and the bane file and
-    is still one podium. podiumId is the row's dedupe identity
-    everywhere: it equals teamId on team rows, and on individual
-    rows it is compId/section/øvelse/klasse/medal/personId (the
-    canonicalized personId included so two shooters genuinely
-    sharing a tied individual medal still count as two; a podium
-    listing duplicated across files collapses to one)."""
+    identifies the podium (compId/section/øvelse/klasse/medal/team
+    name — the podium row's team field, so two distinct teams from
+    the same club tied on one medal stay two podiums) so every
+    member row of one team carries the same identity — deliberately
+    without the branch or year, because the same championship can
+    be listed in both the felt and the bane file and is still one
+    podium (the team name is identical across both listings of
+    every real cross-branch duplicate). podiumId is the row's
+    dedupe identity everywhere: it equals teamId on team rows, and
+    on individual rows it is compId/section/øvelse/klasse/medal/
+    personId (the canonicalized personId included so two shooters
+    genuinely sharing a tied individual medal still count as two; a
+    podium listing duplicated across files collapses to one)."""
     for branch in ('felt', 'bane'):
         branch_dir = os.path.join(data_dir, branch)
         if not os.path.isdir(branch_dir):
@@ -501,6 +504,7 @@ def iter_mestere(data_dir, alias_map):
                                     str(group.get('ovelse')),
                                     str(group.get('klasse')),
                                     str(podium.get('medal')),
+                                    str(podium.get('team')),
                                 ))
                                 members = podium.get('members') or []
                                 for member in members:
@@ -585,7 +589,8 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
     'aar': {'<season>': {'felt': n, 'bane': n}}, 'medaljer': <medals
     shape>, 'topp3aktive': [{'navn', 'starter'}] <= 3}. aktive =
     distinct personIds with >= 1 entry (in window for w12, ever for
-    tot); starter = entries; topp3 = positions 1-3; topp3aktive =
+    tot; rows without a personId never count as aktive); starter =
+    entries; topp3 = positions 1-3; topp3aktive =
     the club's top w12 shooters by starter count, descending, ties
     alphabetical (navn from the shooter's latest in-window entry).
     Medal counting at club level dedupes by (club, podiumId): one
@@ -618,7 +623,12 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
         person = entry['personId']
         position = entry['position']
         club_stats['tot']['starter'] += 1
-        club_stats['tot']['aktive'].add(person)
+        if person:
+            # Rows without a personId still count as starter/topp3
+            # for the club but never as an active person — None must
+            # not land in the aktive sets (build_persons_artifact
+            # skips falsy ids the same way).
+            club_stats['tot']['aktive'].add(person)
         if _podium(position):
             club_stats['tot']['topp3'] += 1
         by_year = club_stats['aar'].setdefault(
@@ -626,7 +636,8 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
         by_year[entry['branch']] += 1
         if fra <= entry['date'] <= til:
             club_stats['w12']['starter'] += 1
-            club_stats['w12']['aktive'].add(person)
+            if person:
+                club_stats['w12']['aktive'].add(person)
             if _podium(position):
                 club_stats['w12']['topp3'] += 1
             persons = w12_persons.setdefault(club, {})
