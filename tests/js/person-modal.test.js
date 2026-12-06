@@ -444,6 +444,21 @@ var path = require('node:path');
     var titleWrap = css.match(/\.person-modal-title-wrap\s*\{[^}]*\}/);
     assert.ok(titleWrap && /flex:\s*1 1 auto/.test(titleWrap[0]),
         'the title wrapper grows from its content basis');
+    // The × pins to the header's top-right corner (owner finds,
+    // round 2 — twice at 516×817): absolutely positioned against
+    // the header, never in the flex flow, so no wrap and no
+    // font-metric drift can move it off the corner; the title and
+    // the tabs reserve the corner's width.
+    var closeRule = css.match(/\.person-modal \.comp-modal-close\s*\{[^}]*\}/);
+    assert.ok(closeRule && /position:\s*absolute/.test(closeRule[0]),
+        'the person-modal close button is pinned, not in flow');
+    var headerRule = css.match(
+        /\.person-modal \.comp-modal-header\s*\{[^}]*\}/);
+    assert.ok(headerRule && /position:\s*relative/.test(headerRule[0]),
+        'the header is the close button\'s containing block');
+    assert.ok(css.indexOf('.person-modal-header-side') !== -1
+        && css.indexOf('margin-right: 2.25rem') !== -1,
+        'the tabs reserve the corner\'s width');
 })();
 
 // ── select-all normalization (source-scan pin) ──────────────────────
