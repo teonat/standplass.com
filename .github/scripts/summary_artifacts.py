@@ -55,7 +55,14 @@ Everything the summary generator builds starts from two ideas:
   assemble the klubber.json / personer.json payloads (the shapes
   the club-card markup consumes) from the flat entries, the grouped
   comps, the plausibility bands, the mestere rows and — clubs only
-  — compute_arrangert()'s arranged-comps counts — every row
+  — compute_arrangert()'s arranged-comps counts; infer_current_class()
+  simulates the held ferdighetsklasse per class-tracked øvelse (felt
+  ladders by percentage of the comp+øvelse best, bane 25m ladders by
+  absolute tabell-5 points; the season's lowest started class is the
+  class — owner ruling 2026-12-06 — except a D after any other
+  class, which is bad data and never applies) and
+  count_utfall() counts individual DNS/DNF/DSQ rows per person from
+  the utfall sidecars — every row
   carries a podiumId (the team podium identity on team rows, the
   person-including podium identity on individual rows), and both
   levels dedupe medals by it: one count per podium per club and per
@@ -93,10 +100,48 @@ LADDER_DISCIPLINES = ('Finfelt', 'Grovfelt', 'Militærfelt', 'Revolverfelt')
 
 # Krav for ladder-class opprykk at a completed season's end, as a
 # percentage of the comp+øvelse best (Fellesreglementet 2026
-# §2.3.1.4, §2.4.2.1, tabell 5): meeting the A krav promotes to A,
-# meeting the B krav to B. C and D have no krav — C is the nedrykk
-# floor and D a beginner class that expires to C.
+# §2.3.1.3: feltpistol — and only feltpistol — sets classes by
+# percentage): meeting the A krav promotes to A, meeting the B krav
+# to B. C and D have no krav — C is the nedrykk floor and D a
+# beginner class that expires to C.
 LADDER_KRAV = {'A': 97.0, 'B': 85.0}
+
+# Bane øvelser with the same A–D ladder, krav in absolute points
+# (§2.3.1.3: every øvelse except feltpistol has krav i poeng) —
+# tabell 5 2026, merke- og opprykkskrav, verified against the
+# published PDF (the rows without merkekrav carry only A/B values).
+# Øvelser marked "Kun klasse A, ingen klassekrav" (T96, NAIS, the
+# felt spesial øvelser) have no ladder and no entry here; luft
+# øvelser are deferred until luft lands as its own data branch.
+# The tabeller are reissued each season — when thresholds change,
+# this table must be reviewed against the new tabell 5 (see
+# docs/klasseføring-reglement-reference.md).
+BANE_LADDER_KRAV = {
+    '25m finpistol': {'A': 570, 'B': 540},
+    '25m grovpistol': {'A': 570, 'B': 540},
+    '25m hurtigpistol fin': {'A': 575, 'B': 540},
+    '25m hurtigpistol grov': {'A': 575, 'B': 540},
+    '25m hurtig militær': {'A': 555, 'B': 520},
+    '25m hurtig revolver': {'A': 565, 'B': 530},
+    '25m hurtig spesialpistol': {'A': 565, 'B': 530},
+    '25m hurtig spesialrevolver': {'A': 555, 'B': 520},
+    '25m silhuettpistol': {'A': 550, 'B': 520},
+    '25m standardpistol': {'A': 550, 'B': 520},
+}
+
+# Every class-tracked øvelse -> (krav table, result basis). Felt
+# øvelser compare their pct of the comp+øvelse best; bane øvelser
+# their absolute score. The ladder DISCIPLINE_TABLE classification
+# is untouched by this: bane øvelser stay 'pb' (they carry both a
+# class and a personal best).
+LADDER_KRAV_TABLE = {
+    'Finfelt': (LADDER_KRAV, 'pct'),
+    'Grovfelt': (LADDER_KRAV, 'pct'),
+    'Militærfelt': (LADDER_KRAV, 'pct'),
+    'Revolverfelt': (LADDER_KRAV, 'pct'),
+}
+for _name, _krav in BANE_LADDER_KRAV.items():
+    LADDER_KRAV_TABLE[_name] = (_krav, 'score')
 
 # Single-class felt øvelser: no PB concept, no ladder.
 OPEN_DISCIPLINES = (
@@ -291,12 +336,13 @@ def group_by_comp(entries):
 
 
 def derive_plausibility_bands(comps):
-    """Per ladder øvelse, a plausibility interval from the bests of
-    True-flagged comps: {discipline: {'lo': 5th percentile (nearest
-    rank), 'hi': 1.5 × median}}.
+    """Per class-tracked øvelse (felt and bane ladders alike), a
+    plausibility interval from the bests of True-flagged comps:
+    {discipline: {'lo': 5th percentile (nearest rank), 'hi': 1.5 ×
+    median}}.
 
-    Non-ladder disciplines never get bands, False-flagged comps and
-    comps without a best never contribute, and a ladder discipline
+    Non-tracked disciplines never get bands, False-flagged comps and
+    comps without a best never contribute, and a tracked discipline
     left with no values gets no band. A non-positive best (junk
     zero-valued comps exist) contributes nothing either — comp_is_valid
     rejects such comps, and they must not pull lo down and let other
@@ -306,7 +352,7 @@ def derive_plausibility_bands(comps):
         if not comp['klassefoerende']:
             continue
         discipline = comp['discipline']
-        if discipline not in LADDER_DISCIPLINES:
+        if discipline not in LADDER_KRAV_TABLE:
             continue
         if comp['best'] is None or comp['best'] <= 0:
             continue
@@ -323,18 +369,19 @@ def derive_plausibility_bands(comps):
 
 def comp_is_valid(comp, bands):
     """True when comp is usable for the summary: klassefoerende, a
-    positive best, and — for ladder øvelser — a best within the
-    discipline's closed [lo, hi] band (a ladder øvelse with no band
-    cannot be validated). Bands apply to ladder øvelser only; non-ladder
-    comps are valid on flag and best alone. Comps whose best is None
-    or ≤ 0 get no pcts and are invalid."""
+    positive best, and — for class-tracked øvelser — a best within
+    the discipline's closed [lo, hi] band (a tracked øvelse with no
+    band cannot be validated). Bands apply to class-tracked øvelser
+    only (felt and bane ladders alike); non-ladder comps are valid
+    on flag and best alone. Comps whose best is None or ≤ 0 get no
+    pcts and are invalid."""
     if not comp['klassefoerende']:
         return False
     best = comp['best']
     if best is None or best <= 0:
         return False
     discipline = comp['discipline']
-    if discipline not in LADDER_DISCIPLINES:
+    if discipline not in LADDER_KRAV_TABLE:
         return True
     band = bands.get(discipline)
     if band is None:
@@ -363,37 +410,47 @@ def _is_ladder_class(entry):
     return entry.get('class') in SKILL_CLASSES
 
 
-def infer_current_class(entries, current_season):
+def infer_current_class(entries, current_season, krav=None,
+                        basis='pct'):
     """Simulate one shooter's held ladder class in one ladder øvelse
     and return {'klasse': 'A'|'B'|'C'|'D', 'sesong': int}, or None
     when the shooter never has a ladder-class entry in a valid comp.
 
     entries — the shooter's rows in one ladder øvelse from valid
-    comps only, each {season, date, class, pct} (pct as attached by
-    attach_pct; the submitted rankingScore is never read). Every
-    entry counts as participation and krav basis, including
-    non-ladder classes like Åpen/veteran/ungdom; only ladder-class
-    entries (A–D) seed or correct the held class.
+    comps only, each {season, date, class, pct, score} (pct as
+    attached by attach_pct; the submitted rankingScore is never
+    read). Every entry counts as participation and krav basis,
+    including non-ladder classes like Åpen/veteran/ungdom; only
+    ladder-class entries (A–D) seed or correct the held class.
+
+    krav — the øvelse's opprykkskrav {'A', 'B'}; basis — which row
+    value the krav compares against: 'pct' (felt øvelser, percentage
+    of the comp+øvelse best, §2.3.1.3) or 'score' (bane øvelser,
+    absolute points, tabell 5).
 
     The reglement (Fellesreglementet 2026 §2.3.1.4, §2.4.2.1,
     tabell 5) defines a year-boundary state machine; the data shows
     each entry's started class, so held is simulated per season, in
-    season order:
+    season order. Owner rulings 2026-12-06 govern how the submitted
+    starts are read:
 
-    - Seed: in the first observed season with a ladder-class entry,
-      held = the lowest ladder class started that season (an opt-up
-      reads high; you cannot start below your held class, so the
-      lowest started class is the strongest seed).
-    - Data correction: in any later season, a start in a ladder
-      class below held resets held to that class (data beats
-      simulation).
+    - Starts carry the truth: in every season with ladder-class
+      starts, held = the season's lowest started ladder class, up or
+      down (an opt-up reads high only when every start that season
+      opted up; an official promotion from results outside this
+      dataset surfaces through the next season's starts).
+    - The stray-D floor: D is only open to shooters who never
+      started above it (§2.4.2.1 — D expires with participation), so
+      a D start after any other ladder class is bad submitted data,
+      never a correction — a D-only season leaves held alone, and a
+      season mixing D with another class drops the D.
     - At each completed season's end (the in-progress season —
       current_season — never applies a transition), when the shooter
       participated in the øvelse that season:
-        * season's best pct ≥ 97.0 -> held = 'A' (opprykk to the
-          highest class whose krav was met — a C shooter with pct
-          97.5 goes straight to A);
-        * best pct ≥ 85.0          -> held = 'B';
+        * season's best result ≥ the A krav -> held = 'A' (opprykk
+          to the highest class whose krav was met — a C shooter
+          meeting the A krav goes straight to A);
+        * best ≥ the B krav            -> held = 'B';
         * otherwise one step down only (A->B->C, floor C, never
           below), and a held D expires to C (beginner class).
       A season without participation leaves held unchanged
@@ -402,6 +459,7 @@ def infer_current_class(entries, current_season):
     'sesong' is the season of the last entry handed in (any class);
     the returned klasse is the class held after the last completed
     season."""
+    krav = LADDER_KRAV if krav is None else krav
     rows = list(entries)
     if not any(_is_ladder_class(row) for row in rows):
         return None
@@ -413,24 +471,27 @@ def infer_current_class(entries, current_season):
     held = None
     for season in sorted(by_season):
         season_rows = by_season[season]
-        started = [row['class'] for row in season_rows
-                   if _is_ladder_class(row)]
+        started = set(row['class'] for row in season_rows
+                      if _is_ladder_class(row))
         if started:
-            # The lowest ladder class started this season (A=0 ...
-            # D=3 — a higher index is further down the ladder).
-            lowest_started = max(started, key=SKILL_CLASSES.index)
-            if held is None:
-                held = lowest_started
-            elif (SKILL_CLASSES.index(lowest_started)
-                    > SKILL_CLASSES.index(held)):
-                held = lowest_started
+            # The stray-D floor: once a non-D ladder class has
+            # appeared, D is bad data — dropped from a mixed season,
+            # and a D-only season carries no class information.
+            if started == {'D'} and held not in (None, 'D'):
+                started = set()
+            elif len(started) > 1:
+                started.discard('D')
+            if started:
+                # A=0 ... D=3 — a higher index is further down the
+                # ladder; the lowest started class is the class.
+                held = max(started, key=SKILL_CLASSES.index)
         if held is not None and season < current_season:
-            pcts = [row['pct'] for row in season_rows
-                    if row.get('pct') is not None]
-            best = max(pcts, default=None)
-            if best is not None and best >= LADDER_KRAV['A']:
+            results = [row[basis] for row in season_rows
+                       if row.get(basis) is not None]
+            best = max(results, default=None)
+            if best is not None and best >= krav['A']:
                 held = 'A'
-            elif best is not None and best >= LADDER_KRAV['B']:
+            elif best is not None and best >= krav['B']:
                 held = 'B'
             elif held in ('A', 'B'):
                 held = SKILL_CLASSES[SKILL_CLASSES.index(held) + 1]
@@ -449,6 +510,48 @@ _MESTERE_SECTIONS = ('km', 'kmLag', 'nm', 'nmLag', 'dm', 'dmLag')
 # Mestere medal names (as written in the files) -> the artifact's
 # ASCII keys ('Sølv' becomes 'solv').
 _MEDAL_KEYS = {'Gull': 'gull', 'Sølv': 'solv', 'Bronse': 'bronse'}
+
+
+# Utfall statuses the person summary counts (the Skammekroken tab's
+# STATUS_ORDER vocabulary; anything else in the files stays
+# uncounted).
+_UTFALL_KEYS = {'DNS': 'dns', 'DNF': 'dnf', 'DSQ': 'dsq'}
+
+
+def count_utfall(data_dir, alias_map):
+    """Walk {felt,bane}/utfall-*.json and count, per canonical
+    personId, the individual DNS/DNF/DSQ rows since 2021 —
+    {'personId': {'dns': n, 'dnf': n, 'dsq': n}} for persons with at
+    least one counted row, everyone else absent.
+
+    Lag rows never count (owner ruling 2026-12-06: a status picked
+    up because someone else on a lag got it is not this person's
+    story); old pre-merge ids canonicalize through the alias map
+    (utfall entries live under the id they were shot under). The
+    comps metadata block is not needed for counting and never read.
+    """
+    counts = {}
+    for branch in ('felt', 'bane'):
+        branch_dir = os.path.join(data_dir, branch)
+        if not os.path.isdir(branch_dir):
+            continue
+        for file_name in sorted(os.listdir(branch_dir)):
+            if not re.match(r'^utfall-[0-9]{4}\.json$', file_name):
+                continue
+            with open(os.path.join(branch_dir, file_name),
+                      encoding='utf-8') as f:
+                data = json.load(f)
+            for person_id, rows in (data.get('persons')
+                                    or {}).items():
+                for row in rows or []:
+                    key = _UTFALL_KEYS.get(row.get('status'))
+                    if key is None or row.get('lag') is True:
+                        continue
+                    person = counts.setdefault(
+                        canonical(alias_map, person_id),
+                        {'dns': 0, 'dnf': 0, 'dsq': 0})
+                    person[key] += 1
+    return counts
 
 
 def window_bounds(today):
@@ -811,7 +914,8 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
     }
 
 
-def build_persons_artifact(entries, comps, bands, mestere_rows, today):
+def build_persons_artifact(entries, comps, bands, mestere_rows, today,
+                           utfall_counts=None):
     """Assemble the personer.json payload: {'generatedAt', 'vindu',
     'personer': {canonical personId: entry}}.
 
@@ -821,18 +925,24 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
     comps behind kf); mestere_rows — iter_mestere output, grouped by
     canonical personId. today — a datetime.date: w12 stats live in
     window_bounds(today) and kf's in-progress season is today.year.
+    utfall_counts — count_utfall output (individual DNS/DNF/DSQ
+    counts since 2021), or None.
 
     Person entry: {'w12': {'starter', 'seiere'}, 'tot': same, 'pb':
     {'<pb discipline>': {'score', 'aar'}}, 'kf': {'<ladder
     øvelse>': {'klasse', 'sesong'}}, 'klubber': [display names,
     last-appearance descending — current first], 'medaljer': <medals
-    shape>}. starter = entries; seiere = position 1; pb = the max
+    shape>, 'utfall': {'dns', 'dnf', 'dsq'}}. starter = entries;
+    seiere = position 1; pb = the max
     score per 'pb'-classified discipline (all years, both branches —
     on a tie the latest season wins) with the season it was shot;
-    kf = infer_current_class per ladder øvelse over valid comps only
+    kf = infer_current_class per class-tracked øvelse (felt ladders
+    by pct, bane ladders by points) over valid comps only
     (current_season = today.year; øvelser with no ladder-class entry
     are omitted); klubber = clubs with >= 1 entry, newest
-    last-appearance first, ties alphabetical. Person-level medals
+    last-appearance first, ties alphabetical; utfall lands only on
+    persons with at least one counted individual status (lag rows
+    never count — owner ruling 2026-12-06). Person-level medals
     dedupe by (personId, podiumId) — one count per podium per person,
     so a podium listing duplicated across files counts once per
     member while distinct shooters and distinct medals never collapse
@@ -884,12 +994,14 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
                     person_stats['pb'][discipline] = {
                         'score': score, 'aar': entry['season']}
 
-    # kf — the shooter's ladder-øvelse rows from valid comps only,
+    # kf — the shooter's class-tracked øvelse rows (felt ladders on
+    # the pct basis, bane ladders on points) from valid comps only,
     # simulated with today's year as the in-progress season.
     current_season = today.year
     ladder_rows = {}
     for comp in comps:
-        if comp['discipline'] not in LADDER_DISCIPLINES:
+        tracked = LADDER_KRAV_TABLE.get(comp['discipline'])
+        if tracked is None:
             continue
         if not comp_is_valid(comp, bands):
             continue
@@ -897,9 +1009,12 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
             if not row['personId']:
                 continue
             ladder_rows.setdefault(
-                (row['personId'], comp['discipline']), []).append(row)
+                (row['personId'], comp['discipline']),
+                []).append(row)
     for (person_id, discipline), rows in ladder_rows.items():
-        current = infer_current_class(rows, current_season)
+        krav, basis = LADDER_KRAV_TABLE[discipline]
+        current = infer_current_class(rows, current_season,
+                                      krav=krav, basis=basis)
         if current is not None:
             stats(person_id)['kf'][discipline] = current
 
@@ -938,6 +1053,8 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
             'klubber': [club for club, _ in ordered],
             'medaljer': person_stats['medaljer'],
         }
+        if utfall_counts and person_id in utfall_counts:
+            result[person_id]['utfall'] = utfall_counts[person_id]
     return {
         'generatedAt': today.isoformat(),
         'vindu': {'fra': fra, 'til': til},
@@ -988,7 +1105,9 @@ def main(argv=None):
                                  today, compute_arrangert(
                                      args.data_dir, today))
     persons = build_persons_artifact(entries, comps, bands,
-                                      mestere_rows, today)
+                                      mestere_rows, today,
+                                      count_utfall(args.data_dir,
+                                                   alias_map))
 
     os.makedirs(out_dir, exist_ok=True)
     sizes = {}

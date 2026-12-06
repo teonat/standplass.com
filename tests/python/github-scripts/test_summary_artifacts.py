@@ -25,6 +25,7 @@ from datetime import date
 from summary_artifacts import (
     DISCIPLINE_TABLE,
     LADDER_DISCIPLINES,
+    BANE_LADDER_KRAV,
     LADDER_KRAV,
     SKILL_CLASSES,
     attach_pct,
@@ -34,6 +35,7 @@ from summary_artifacts import (
     classify_discipline,
     comp_is_valid,
     compute_arrangert,
+    count_utfall,
     dedupe_entries,
     derive_plausibility_bands,
     empty_medals,
@@ -90,6 +92,16 @@ def sim_entry(season, cls, pct):
     non-ladder class like Åpen)."""
     return {'season': season, 'date': '%d-07-01' % season,
             'class': cls, 'pct': pct}
+
+
+def sim_score_entry(season, cls, score, pct):
+    """sim_entry plus the score a bane ladder row carries — bane krav
+    are absolute points (tabell 5), so the score basis is what the
+    inference reads there; pct is present (attach_pct sets it for
+    every comp) and deliberately misleading in the tests that use
+    this helper, proving the basis switch."""
+    return {'season': season, 'date': '%d-07-01' % season,
+            'class': cls, 'pct': pct, 'score': score}
 
 
 def artifact_entry(personId, date_, season, branch, *, club='Klub A',
@@ -486,17 +498,18 @@ class DerivePlausibilityBandsTest(unittest.TestCase):
         # the smallest = 200. Median 250 -> hi = 375.
         grovfelt = [one_row_comp('gf-%d' % i, 'Grovfelt', best)
                     for i, best in enumerate([200.0, 300.0])]
-        # False-flagged ladder comps, non-ladder comps and True-flagged
-        # comps without a best never shape the bands.
+        # False-flagged ladder comps, non-tracked comps and
+        # True-flagged comps without a best never shape the bands.
         false_flagged = [one_row_comp('ff-false', 'Finfelt', 99999.0,
                                       klassefoerende=False)]
-        non_ladder = [one_row_comp('pb-1', '25m finpistol', 570.0)]
+        non_tracked = [one_row_comp('pb-1', 'T96 fin', 570.0)]
         no_best = [one_row_comp('rv-none', 'Revolverfelt', None)]
         bands = derive_plausibility_bands(
-            finfelt + grovfelt + false_flagged + non_ladder + no_best)
+            finfelt + grovfelt + false_flagged + non_tracked + no_best)
         self.assertEqual(bands['Finfelt'], {'lo': 100, 'hi': 163.5})
         self.assertEqual(bands['Grovfelt'], {'lo': 200.0, 'hi': 375.0})
-        # Only ladder disciplines of True-flagged comps get bands.
+        # Only class-tracked disciplines of True-flagged comps get
+        # bands.
         self.assertEqual(set(bands), {'Finfelt', 'Grovfelt'})
 
     def test_no_bands_without_true_flagged_ladder_bests(self):
@@ -545,14 +558,22 @@ class CompIsValidTest(unittest.TestCase):
         self.assertFalse(comp_is_valid(
             one_row_comp('c-high', 'Finfelt', 300.0), self.bands))
 
-    def test_true_non_ladder_is_valid_without_any_band(self):
-        # Bands apply to ladder øvelser only; a True-flagged pb/open
-        # comp is valid on flag and best alone.
-        pb = one_row_comp('c-pb', '25m finpistol', 570.0)
+    def test_true_non_tracked_is_valid_without_any_band(self):
+        # Bands apply to class-tracked øvelser only (felt and bane
+        # ladders alike); a True-flagged pb/open comp is valid on
+        # flag and best alone.
+        pb = one_row_comp('c-pb', 'T96 fin', 570.0)
         open_d = one_row_comp('c-open', 'Magnumfelt 1', 44.0)
         self.assertTrue(comp_is_valid(pb, self.bands))
         self.assertTrue(comp_is_valid(open_d, self.bands))
         self.assertTrue(comp_is_valid(pb, {}))
+        # A bane ladder øvelse is tracked now: without a band its
+        # comps cannot be validated (the same rule the felt ladders
+        # follow).
+        bane = one_row_comp('c-bane', '25m finpistol', 570.0)
+        self.assertFalse(comp_is_valid(bane, self.bands))
+        self.assertTrue(comp_is_valid(
+            bane, {'25m finpistol': {'lo': 1.0, 'hi': 10000.0}}))
 
     def test_all_null_scores_comp_stays_invalid(self):
         # True-flagged ladder comp whose rows are all score-None: best
@@ -722,6 +743,101 @@ class InferCurrentClassTest(unittest.TestCase):
         self.assertEqual(
             infer_current_class([sim_entry(2024, 'C', 97.0)], 2025),
             {'klasse': 'A', 'sesong': 2024})
+
+    def test_stray_d_start_never_corrects_below_c(self):
+        # Owner ruling 2026-12-06 (the Militærfelt case): held C
+        # through 2025, then a single 2026 (in-progress) start
+        # entered as D keeps C. D is only open to shooters who have
+        # never started above it (Fellesreglementet §2.4.2.1: D
+        # expires with participation), so a D start after other
+        # classes is bad submitted data, never a correction.
+        entries = [sim_entry(season, 'C', 80.0)
+                   for season in range(2021, 2026)]
+        entries.append(sim_entry(2026, 'D', 70.0))
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'C', 'sesong': 2026})
+
+    def test_stray_d_dropped_from_a_mixed_season(self):
+        # A season mixing C and D starts reads C: the C start proves
+        # the shooter is past D, so the D is the same bad data even
+        # within the season it appears in.
+        self.assertEqual(
+            infer_current_class([sim_entry(2024, 'C', 80.0),
+                                 sim_entry(2024, 'D', 70.0)], 2025),
+            {'klasse': 'C', 'sesong': 2024})
+        # And as the seed: a mixed first observed season seeds C,
+        # never D.
+        self.assertEqual(
+            infer_current_class([sim_entry(2024, 'D', 70.0),
+                                 sim_entry(2024, 'C', 80.0)], 2025),
+            {'klasse': 'C', 'sesong': 2024})
+
+    def test_d_only_season_still_expires_after_ladder(self):
+        # A D held legitimately (seeded D) expires to C at its first
+        # completed season's end; a later D-only season then leaves
+        # held C untouched (nothing left to set — the stray-D floor).
+        self.assertEqual(
+            infer_current_class([sim_entry(2022, 'D', 60.0),
+                                 sim_entry(2024, 'D', 60.0)], 2025),
+            {'klasse': 'C', 'sesong': 2024})
+
+    def test_starts_carry_the_truth_upward(self):
+        # Owner ruling 2026-12-06: the lowest class reported for a
+        # season is the shooter's class — a season started above held
+        # raises held (an official promotion visible through the
+        # starts, e.g. from results outside this dataset), not only
+        # the krav machinery. In-progress season: no transition
+        # applies after the start.
+        self.assertEqual(
+            infer_current_class([sim_entry(2023, 'C', 60.0),
+                                 sim_entry(2026, 'B', 80.0)], 2026),
+            {'klasse': 'B', 'sesong': 2026})
+
+    def test_bane_krav_in_points(self):
+        # Tabell 5 2026, 25m finpistol: A 570 / B 540 in absolute
+        # points (§2.3.1.3 — every øvelse except feltpistol has krav
+        # in poeng). pct is deliberately far from any threshold:
+        # only the score basis moves the class.
+        krav = {'A': 570, 'B': 540}
+        self.assertEqual(
+            infer_current_class(
+                [sim_score_entry(2024, 'C', 500.0, 50.0)], 2025,
+                krav=krav, basis='score'),
+            {'klasse': 'C', 'sesong': 2024})      # below B: floor C
+        self.assertEqual(
+            infer_current_class(
+                [sim_score_entry(2024, 'C', 540.0, 50.0)], 2025,
+                krav=krav, basis='score'),
+            {'klasse': 'B', 'sesong': 2024})      # B krav exactly
+        self.assertEqual(
+            infer_current_class(
+                [sim_score_entry(2024, 'C', 570.0, 50.0)], 2025,
+                krav=krav, basis='score'),
+            {'klasse': 'A', 'sesong': 2024})      # A krav exactly
+        # The same rows on the felt basis (pct) never leave C — the
+        # basis switch is what carries the krav, not the row shape.
+        self.assertEqual(
+            infer_current_class(
+                [sim_score_entry(2024, 'C', 570.0, 50.0)], 2025),
+            {'klasse': 'C', 'sesong': 2024})
+
+    def test_bane_ladder_krav_table_pinned(self):
+        # Tabell 5 2026 (pdf, verified against the published table):
+        # the bane øvelser with A–D ladders and their points krav.
+        # Øvelser marked "Kun klasse A" (T96, NAIS, spesialfelt) and
+        # the felt øvelser (percentage basis) carry no entry here.
+        self.assertEqual(BANE_LADDER_KRAV, {
+            '25m finpistol': {'A': 570, 'B': 540},
+            '25m grovpistol': {'A': 570, 'B': 540},
+            '25m hurtigpistol fin': {'A': 575, 'B': 540},
+            '25m hurtigpistol grov': {'A': 575, 'B': 540},
+            '25m hurtig militær': {'A': 555, 'B': 520},
+            '25m hurtig revolver': {'A': 565, 'B': 530},
+            '25m hurtig spesialpistol': {'A': 565, 'B': 530},
+            '25m hurtig spesialrevolver': {'A': 555, 'B': 520},
+            '25m silhuettpistol': {'A': 550, 'B': 520},
+            '25m standardpistol': {'A': 550, 'B': 520},
+        })
 
 
 class WindowBoundsTest(unittest.TestCase):
@@ -1662,6 +1778,117 @@ class BuildPersonsArtifactTest(unittest.TestCase):
         self.assertEqual(artifact['personer']['pa']['kf'],
                          {'Finfelt': {'klasse': 'B', 'sesong': 2026}})
 
+    def test_bane_ladder_ovelser_get_kf(self):
+        # Bane øvelser with tabell-5 ladders infer through the same
+        # machine with krav in points. pb1: C starts 2024 (score 500,
+        # below the 540 B krav — no opprykk, floor C) and again 2026
+        # (in progress) — pure starts-tracking, C throughout. pb2:
+        # 25m hurtig militær C 2024, score 530 meets the 520 B krav
+        # (not the 555 A krav) → B at the 2024 boundary.
+        entries = [
+            artifact_entry('pb1', '2024-05-01', 2024, 'bane',
+                           discipline='25m finpistol', klass='C',
+                           score=500.0, compId='pb1a', club='Klub Y'),
+            artifact_entry('pb1', '2026-05-01', 2026, 'bane',
+                           discipline='25m finpistol', klass='C',
+                           score=510.0, compId='pb1b', club='Klub Y'),
+            artifact_entry('pb2', '2024-06-01', 2024, 'bane',
+                           discipline='25m hurtig militær', klass='C',
+                           score=530.0, compId='pb2a', club='Klub Y'),
+            # Not a ladder øvelse (Kun klasse A): never infers.
+            artifact_entry('pb3', '2024-06-01', 2024, 'bane',
+                           discipline='T96 fin', klass='A',
+                           score=109.0, compId='pb3a', club='Klub Y'),
+        ]
+        comps = group_by_comp(entries)
+        attach_pct(comps)
+        bands = {'25m finpistol': {'lo': 1.0, 'hi': 10000.0},
+                 '25m hurtig militær': {'lo': 1.0, 'hi': 10000.0}}
+        artifact = build_persons_artifact(
+            entries, comps, bands, [], self.today)
+        self.assertEqual(artifact['personer']['pb1']['kf'],
+                         {'25m finpistol': {'klasse': 'C',
+                                            'sesong': 2026}})
+        self.assertEqual(artifact['personer']['pb2']['kf'],
+                         {'25m hurtig militær': {'klasse': 'B',
+                                                 'sesong': 2024}})
+        self.assertEqual(artifact['personer']['pb3']['kf'], {})
+
+    def test_utfall_counts_land_on_person_entries(self):
+        # Individual DNS/DNF/DSQ counts since 2021 (owner ruling
+        # 2026-12-06: individual only — a lag status is somebody
+        # else's story on the person summary). Counts land only on
+        # persons that have them; everyone else omits the key.
+        utfall = {'pa': {'dns': 3, 'dnf': 1, 'dsq': 0}}
+        artifact = build_persons_artifact(
+            self.entries, self.comps, self.bands, self.mestere_rows,
+            self.today, utfall)
+        self.assertEqual(artifact['personer']['pa']['utfall'],
+                         {'dns': 3, 'dnf': 1, 'dsq': 0})
+        self.assertNotIn('utfall', artifact['personer']['px'])
+        self.assertNotIn('utfall', artifact['personer']['pm'])
+
+
+class CountUtfallTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        felt = os.path.join(self.root, 'felt')
+        bane = os.path.join(self.root, 'bane')
+        os.makedirs(felt)
+        os.makedirs(bane)
+        # Individual statuses count; a lag status never does (owner
+        # ruling 2026-12-06 — "just individual"); unknown statuses
+        # stay uncounted (the Skammekroken tab's STATUS_ORDER rule);
+        # old pre-merge person ids canonicalize through the alias map.
+        with open(os.path.join(felt, 'utfall-2026.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2026,
+                       'comps': {'c1': {'title': 'Stevne',
+                                        'date': '2026-07-01'}},
+                       'persons': {
+                           'old': [
+                               {'compId': 'c1', 'ovelse': 'Finfelt',
+                                'status': 'DNS', 'klasse': 'B'},
+                               {'compId': 'c1', 'ovelse': 'Grovfelt',
+                                'status': 'DNF', 'klasse': 'C'}],
+                           'p2': [
+                               {'compId': 'c1', 'ovelse': 'Lag',
+                                'status': 'DSQ', 'lag': True},
+                               {'compId': 'c1', 'ovelse': 'Finfelt',
+                                'status': 'DSQ'}],
+                           'p3': [
+                               {'compId': 'c1', 'ovelse': 'Finfelt',
+                                'status': 'DNS', 'lag': True}],
+                           'p4': [
+                               {'compId': 'c1', 'ovelse': 'Finfelt',
+                                'status': 'Ukjent'}]}}, f)
+        with open(os.path.join(bane, 'utfall-2025.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2025, 'comps': {}, 'persons': {
+                'p2': [{'compId': 'c9', 'ovelse':
+                        '25m finpistol', 'status': 'DNS'}]}}, f)
+
+    def test_counts_individual_statuses_canonicalized(self):
+        # dns/dnf/dsq per canonical personId, both branches summed;
+        # the uniform three-key shape lands only on persons with at
+        # least one counted row (p3 lag-only and p4 unknown-only
+        # collect nothing).
+        self.assertEqual(
+            count_utfall(self.root, {'old': 'new'}),
+            {'new': {'dns': 1, 'dnf': 1, 'dsq': 0},
+             'p2': {'dns': 1, 'dnf': 0, 'dsq': 1}})
+
+    def test_missing_utfall_files_yield_nothing(self):
+        # A data dir without utfall sidecars (or with none matching
+        # the utfall-*.json pattern) simply counts nobody — main()
+        # runs the same pipeline on felt-only/bane-only data dirs.
+        empty = tempfile.TemporaryDirectory()
+        self.addCleanup(empty.cleanup)
+        os.makedirs(os.path.join(empty.name, 'felt'))
+        self.assertEqual(count_utfall(empty.name, {}), {})
+
 
 class MainTest(unittest.TestCase):
     def setUp(self):
@@ -1723,6 +1950,20 @@ class MainTest(unittest.TestCase):
         with open(os.path.join(self.root, 'person-aliases.json'), 'w',
                   encoding='utf-8') as f:
             json.dump({'aliases': {'old': 'new'}, 'rejected': []}, f)
+        # Utfall sidecars: one individual DNS for the aliased 'old'
+        # id (canonicalizes to 'new'), one lag DSQ for p2 (excluded —
+        # individual only), landing end to end on the persons
+        # artifact.
+        with open(os.path.join(felt, 'utfall-2026.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2026, 'comps': {}, 'persons': {
+                'old': [{'compId': 'c-felt', 'ovelse': 'Finfelt',
+                         'status': 'DNS', 'klasse': 'B'}]}}, f)
+        with open(os.path.join(bane, 'utfall-2025.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2025, 'comps': {}, 'persons': {
+                'p2': [{'compId': 'c-bane', 'ovelse': 'T96 fin',
+                        'status': 'DSQ', 'lag': True}]}}, f)
 
     def test_main_writes_artifacts(self):
         with contextlib.redirect_stdout(io.StringIO()) as report:
@@ -1764,6 +2005,13 @@ class MainTest(unittest.TestCase):
                          {'Klub A', 'Klub B', 'Klub Æ'})
         self.assertEqual(set(artifacts['personer.json']['personer']),
                          {'new', 'p2'})
+        # Utfall end to end: the aliased id's individual DNS lands
+        # under the canonical id; p2's lag-only DSQ never does.
+        self.assertEqual(
+            artifacts['personer.json']['personer']['new']['utfall'],
+            {'dns': 1, 'dnf': 0, 'dsq': 0})
+        self.assertNotIn(
+            'utfall', artifacts['personer.json']['personer']['p2'])
         # arrangert end to end: every club key present with the
         # uniform shape — Klub A organized the in-fixture comp (w12
         # only while it sits inside the reported window), Klub Æ the
