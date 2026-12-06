@@ -48,9 +48,12 @@ Everything the summary generator builds starts from two ideas:
   build_clubs_artifact() / build_persons_artifact() assemble the
   klubber.json / personer.json payloads (the shapes the club-card
   markup consumes) from the flat entries, the grouped comps, the
-  plausibility bands and the mestere rows — at club level a team
-  podium counts once per club (dedupe by teamId), while each member
-  counts the medal on their own person entry per member row.
+  plausibility bands and the mestere rows — every row carries a
+  podiumId (the team podium identity on team rows, the
+  person-including podium identity on individual rows), and both
+  levels dedupe medals by it: one count per podium per club and per
+  person, so a championship listed in both branch files counts once
+  everywhere while tied individual medals still count per shooter.
 """
 
 import datetime
@@ -418,12 +421,18 @@ def iter_mestere(data_dir, alias_map):
     Every personId is canonicalized through the alias map.
 
     Each row: {scope 'nm'|'dm'|'km', lag bool, medal
-    'Gull'|'Sølv'|'Bronse', personId, name, club, year, teamId}.
-    teamId is None on individual rows; on team rows it identifies the
-    podium (compId/section/øvelse/klasse/medal) so every member row
-    of one team carries the same identity — deliberately without the
-    branch or year, because the same championship can be listed in
-    both the felt and the bane file and is still one podium."""
+    'Gull'|'Sølv'|'Bronse', personId, name, club, year, teamId,
+    podiumId}. teamId is None on individual rows; on team rows it
+    identifies the podium (compId/section/øvelse/klasse/medal) so
+    every member row of one team carries the same identity —
+    deliberately without the branch or year, because the same
+    championship can be listed in both the felt and the bane file and
+    is still one podium. podiumId is the row's dedupe identity
+    everywhere: it equals teamId on team rows, and on individual
+    rows it is compId/section/øvelse/klasse/medal/personId (the
+    canonicalized personId included so two shooters genuinely
+    sharing a tied individual medal still count as two; a podium
+    listing duplicated across files collapses to one)."""
     for branch in ('felt', 'bane'):
         branch_dir = os.path.join(data_dir, branch)
         if not os.path.isdir(branch_dir):
@@ -463,19 +472,28 @@ def iter_mestere(data_dir, alias_map):
                                         'club': member.get('club'),
                                         'year': year,
                                         'teamId': team_id,
+                                        'podiumId': team_id,
                                     }
                             else:
+                                person_id = canonical(
+                                    alias_map, podium.get('personId'))
                                 yield {
                                     'scope': scope,
                                     'lag': False,
                                     'medal': podium.get('medal'),
-                                    'personId': canonical(
-                                        alias_map,
-                                        podium.get('personId')),
+                                    'personId': person_id,
                                     'name': podium.get('name'),
                                     'club': podium.get('club'),
                                     'year': year,
                                     'teamId': None,
+                                    'podiumId': '/'.join((
+                                        str(comp.get('compId')),
+                                        section,
+                                        str(group.get('ovelse')),
+                                        str(group.get('klasse')),
+                                        str(podium.get('medal')),
+                                        str(person_id),
+                                    )),
                                 }
 
 
@@ -527,13 +545,14 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
     tot); starter = entries; topp3 = positions 1-3; topp3aktive =
     the club's top w12 shooters by starter count, descending, ties
     alphabetical (navn from the shooter's latest in-window entry).
-    Medal counting at club level: individual rows always count, and
-    team rows dedupe by teamId — one count per team podium per club
-    (a 3-member team gives each member's person entry the medal once
-    per member row, but the club sees the podium once; a mixed-club
-    team counts once for every club involved). Rows without a club
-    and medal rows without a club never count; a medal-only club
-    still gets an entry, zeroed."""
+    Medal counting at club level dedupes by (club, podiumId): one
+    count per podium per club, individual and team alike (a 3-member
+    team gives each member's person entry the medal once per member
+    row, but the club sees the podium once; a mixed-club team counts
+    once for every club involved; tied individual medals still count
+    per shooter because podiumId carries the personId). Rows without
+    a club and medal rows without a club never count; a medal-only
+    club still gets an entry, zeroed."""
     fra, til = window_bounds(today)
     clubs = {}
     w12_persons = {}   # club -> personId -> {'starter', 'navn', 'date'}
@@ -578,18 +597,22 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
                 person_stats['navn'] = entry['name']
 
     medals_by_club = {}
-    seen_team_ids = set()
+    seen_podiums = set()
     for row in mestere_rows:
         club = row['club']
         if not club:
             continue
-        if row['lag'] and row['teamId'] is not None:
-            # One count per team podium per club: the member rows of
-            # one team collapse to a single row in the club's bucket.
-            key = (club, row['teamId'])
-            if key in seen_team_ids:
+        if row['podiumId'] is not None:
+            # One count per podium per club, individual and team
+            # alike: a 3-member team collapses to one row in the
+            # club's bucket, and so does a podium listing duplicated
+            # across files (podiumId carries the personId on
+            # individual rows, so tied individual medals still count
+            # per shooter).
+            key = (club, row['podiumId'])
+            if key in seen_podiums:
                 continue
-            seen_team_ids.add(key)
+            seen_podiums.add(key)
         medals_by_club.setdefault(club, []).append(row)
     for club, rows in medals_by_club.items():
         stats(club)['medaljer'] = medal_counts(rows)
@@ -641,8 +664,10 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
     (current_season = today.year; øvelser with no ladder-class entry
     are omitted); klubber = clubs with >= 1 entry, newest
     last-appearance first, ties alphabetical. Person-level medals
-    count per member row (the per-podium dedupe is club level only —
-    see build_clubs_artifact). Entries without a
+    dedupe by (personId, podiumId) — one count per podium per person,
+    so a podium listing duplicated across files counts once per
+    member while distinct shooters and distinct medals never collapse
+    (see build_clubs_artifact for the club level). Entries without a
     personId never count; a medal-only person still gets an entry,
     zeroed."""
     fra, til = window_bounds(today)
@@ -710,9 +735,20 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
             stats(person_id)['kf'][discipline] = current
 
     medals_by_person = {}
+    seen_podiums = set()
     for row in mestere_rows:
         if not row['personId']:
             continue
+        if row['podiumId'] is not None:
+            # One count per podium per person — (personId, podiumId)
+            # is (personId, teamId) on team rows, so a podium
+            # listing duplicated across files counts once per member;
+            # individual podiumIds carry the personId, so distinct
+            # shooters and distinct medals never collapse.
+            key = (row['personId'], row['podiumId'])
+            if key in seen_podiums:
+                continue
+            seen_podiums.add(key)
         medals_by_person.setdefault(row['personId'], []).append(row)
     for person_id, rows in medals_by_person.items():
         stats(person_id)['medaljer'] = medal_counts(rows)
