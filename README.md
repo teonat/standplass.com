@@ -39,7 +39,9 @@ loaded — put a link inside as a fallback for visitors where the script
 doesn't load.
 
 Attributes:
-- `view` (required) — `felt`, `bane` or `terminliste`.
+- `view` (required) — `felt`, `bane`, `terminliste` or `klubbkort`.
+  `klubbkort` has no standalone page of its own; its footer and snippet
+  fallback links go to `/klubbstatistikk`.
 - `compact` — terminliste only: render a compact upcoming-competitions
   widget for the `klubb` you set, instead of the full page.
 - `klubb` — show only results for clubs matching this name. Omit it to show
