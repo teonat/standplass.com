@@ -161,15 +161,16 @@ var StandplassClubSummary = (function () {
         ];
     }
 
-    // The chart slot: a small heading naming the metric (the chart
-    // shows starter per year — without the heading the owner could not
-    // tell), then chartSeriesFor's shape plus the series colors, handed
-    // to the shared multi-series chart (its <2-point guard renders the
-    // "ikke nok data" message itself). The CSS on .club-summary-chart
-    // constrains the rendered height to roughly half the full-width
-    // footprint.
-    function chartSectionHtml(clubName, aar) {
-        var series = chartSeriesFor(aar).map(function (s) {
+    // The chart slot: a small heading naming the metric, then the
+    // series handed to the shared multi-series chart (its <2-point
+    // guard renders the "ikke nok data" message itself). The CSS on
+    // .club-summary-chart constrains the rendered height to roughly
+    // half the full-width footprint. With aarUnike (v2 artifacts) a
+    // second chart — unique shooters per year, the drilldown chart's
+    // per-branch uniques — renders side by side in one grid; a v1
+    // artifact omits it entirely rather than zero-filling.
+    function chartHtml(clubName, title, map) {
+        var series = chartSeriesFor(map).map(function (s) {
             return {
                 id: s.id,
                 label: s.label,
@@ -178,10 +179,19 @@ var StandplassClubSummary = (function () {
             };
         });
         return '<div class="club-summary-chart">'
-            + '<h3 class="club-summary-chart-title">Starter per år</h3>'
+            + '<h3 class="club-summary-chart-title">' + esc(title) + '</h3>'
             + StandplassChart.renderMultiSeriesChart(series, {
-                title: 'Starter per år: ' + (clubName == null ? '' : String(clubName))
+                title: title + ': ' + (clubName == null ? '' : String(clubName))
             })
+            + '</div>';
+    }
+    function chartSectionHtml(clubName, aar, aarUnike) {
+        if (aarUnike == null) {
+            return chartHtml(clubName, 'Starter per år', aar);
+        }
+        return '<div class="club-summary-charts">'
+            + chartHtml(clubName, 'Starter per år', aar)
+            + chartHtml(clubName, 'Unike skyttere per år', aarUnike)
             + '</div>';
     }
 
@@ -244,7 +254,7 @@ var StandplassClubSummary = (function () {
             + cardHtml('club-summary', 'Arrangerte stevner', num(arrangert.w12), W12_LABEL, sinceSub(arrangert.tot))
             + '</div>'
             + medalsSectionHtml(entry.medaljer)
-            + chartSectionHtml(clubName, entry.aar)
+            + chartSectionHtml(clubName, entry.aar, entry.aarUnike)
             + top3SectionHtml(entry.topp3aktive, entry.topp3aktiveTot)
             + statsLinkHtml(clubName)
             + '</section>';

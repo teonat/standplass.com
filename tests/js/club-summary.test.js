@@ -22,6 +22,12 @@ var clubEntry = {
         '2024': { felt: 9, bane: 7 },
         '2022': { felt: 5, bane: 4 }
     },
+    aarUnike: {
+        '2023': { felt: 5, bane: 4 },
+        '2021': { felt: 2, bane: 1 },
+        '2024': { felt: 6, bane: 5 },
+        '2022': { felt: 3, bane: 3 }
+    },
     medaljer: {
         gull: 3, solv: 2, bronse: 1,
         felt: 4, bane: 2,
@@ -146,6 +152,29 @@ assert.ok(clubHtml.indexOf('aria-label="Starter per år: Sortland Skytterklubb"'
     'chart title names the club and the metric');
 assert.ok(clubHtml.indexOf('Aktive skyttere per år') === -1,
     'the old misleading chart title is gone');
+
+// The second chart: unique shooters per year (aarUnike), rendered
+// side-by-side with the starter chart in one grid.
+assert.ok(clubHtml.indexOf('<h3 class="club-summary-chart-title">Unike skyttere per år</h3>') !== -1,
+    'skytere chart heading names its metric');
+assert.ok(clubHtml.indexOf('aria-label="Unike skyttere per år: Sortland Skytterklubb"') !== -1,
+    'skytere chart title names the club and the metric');
+assert.ok(clubHtml.indexOf('club-summary-charts') !== -1,
+    'the two charts share one grid wrapper');
+
+// A v1 artifact entry (no aarUnike) omits the second chart entirely —
+// never a zero-filled skytere chart.
+var v1ClubHtml = Summary.clubSummaryMarkup('Sortland Skytterklubb', (function () {
+    var e = copy(clubEntry);
+    delete e.aarUnike;
+    return e;
+})());
+assert.ok(v1ClubHtml.indexOf('Unike skyttere per år') === -1,
+    'v1 artifact: no skytere chart');
+assert.ok(v1ClubHtml.indexOf('club-summary-charts') === -1,
+    'v1 artifact: no charts grid, the single chart stands alone');
+assert.ok(v1ClubHtml.indexOf('Starter per år') !== -1,
+    'v1 artifact: the starter chart still renders');
 
 // Top-3 lists: the w12 list and the siden-2021 list (topp3aktiveTot)
 // sit side-by-side in one grid, each with its window in the heading.

@@ -2439,6 +2439,20 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+/* The two charts — starter per år and unike skyttere per år — sit
+   side by side on wide screens (the top-3 grid's rhythm), stacked
+   below the cards' 700px breakpoint. The grid carries the section
+   margin; each chart's own margin resets. */
+.club-summary-charts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+}
+@media (max-width: 700px) {
+  .club-summary-charts { grid-template-columns: 1fr; }
+}
+.club-summary-charts .club-summary-chart { margin: 0; }
 /* The two most-active lists (w12 + siden 2021) sit side by side on
    wide screens, stacked below the cards' 700px breakpoint. The wrapper
    carries the section margin; each list's own margin resets. */
