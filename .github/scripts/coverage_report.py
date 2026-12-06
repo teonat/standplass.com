@@ -64,25 +64,37 @@ def _delta(head_pct, base_pct):
     return f'{head_pct - base_pct:+.1f}'
 
 
-def render_section(label, head, base, changed, note=''):
+def _run_label(event_name):
+    """The head-side column label: 'this PR' on pull_request runs,
+    'this run' on anything else. The summary renders on push and
+    schedule runs too (the daily badge refresh + test heartbeat),
+    where base-side coverage — PR-only — makes the PR flavor read
+    wrong for a run that is not a PR."""
+    return 'this PR' if event_name == 'pull_request' else 'this run'
+
+
+def render_section(label, head, base, changed, note='', event_name=None):
     """The markdown table for one job's Summary section.
 
     GFM (what $GITHUB_STEP_SUMMARY renders) mangles space-aligned
     text — indent becomes a code block, single newlines collapse —
-    so this emits real pipe tables.
+    so this emits real pipe tables. `event_name` is the Actions
+    GITHUB_EVENT_NAME (read by main()): the head-side column label
+    and the no-base note follow it via _run_label().
     """
     out = [f'{label} coverage', '']
+    run = _run_label(event_name)
     if base is None:
-        out.append('| | this PR |')
+        out.append(f'| | {run} |')
         out.append('|---|---|')
         for key in ('lines', 'branches'):
             pct = _fmt(head['total'][key])
             out.append(f'| {key} | {pct} |')
         out.append('')
-        out.append('(delta starts on the next PR — no base coverage '
-                   'available for this run)')
+        out.append(f'(delta starts on the next PR — no base coverage '
+                   f'available for {run})')
     else:
-        out.append('| | main | this PR | Δ |')
+        out.append(f'| | main | {run} | Δ |')
         out.append('|---|---|---|---|')
         for key in ('lines', 'branches'):
             b = _fmt(base['total'][key])
@@ -106,7 +118,7 @@ def render_section(label, head, base, changed, note=''):
         if rows:
             out.append('Changed files (line coverage):')
             out.append('')
-            out.append('| file | main | this PR | Δ |')
+            out.append(f'| file | main | {run} | Δ |')
             out.append('|---|---|---|---|')
             out.extend(rows)
     if note:
@@ -169,7 +181,13 @@ def main(argv=None):
 
     label = 'JS' if args.mode == 'c8' else 'Python'
     note = JS_NOTE if args.mode == 'c8' else ''
-    section = render_section(label, head, base, changed, note=note)
+    # Same pattern as GITHUB_STEP_SUMMARY below: Actions env is read
+    # here in main() only, keeping render_section pure. pull_request
+    # keeps the PR-flavored labels; push/schedule/dispatch runs say
+    # "this run" — see _run_label().
+    event_name = os.environ.get('GITHUB_EVENT_NAME')
+    section = render_section(label, head, base, changed, note=note,
+                             event_name=event_name)
     for line in annotation_lines(head, base, changed):
         print(line)
 

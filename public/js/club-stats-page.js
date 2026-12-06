@@ -54,12 +54,29 @@ var StandplassClubStats = (function () {
     // rowsByYear: [{ year, rows }] — rows in scope (national or one
     // club). Per year: unique personIds, age = year − birthYear, null or
     // absent birth year excluded, ages below the shooter's floor
-    // excluded. Returns [{ year, count, avg, median }] — avg rounded to
+    // excluded. idSet (optional): personId → the person's alias ids
+    // (merged skyting.no accounts — the age walk's rows are
+    // canonicalized while the birthyears files key on whatever id the
+    // scraped rows carried). The row's own id's birthyear wins; the
+    // first sibling id with one is the fallback; no birthyear anywhere
+    // → the shooter stays excluded, never invented. Returns
+    // [{ year, count, avg, median }] — avg rounded to
     // 1 decimal, median the middle value or the mean of the two middle
     // values (can be .5). Years where nobody survives are omitted.
-    function computeAgeSeries(rowsByYear, luftOnly, birthyears) {
+    function computeAgeSeries(rowsByYear, luftOnly, birthyears, idSet) {
         luftOnly = luftOnly || {};
         birthyears = birthyears || {};
+        idSet = idSet || {};
+        function birthyearFor(pid) {
+            if (birthyears[pid] != null) { return birthyears[pid]; }
+            var sibs = idSet[pid];
+            if (sibs) {
+                for (var i = 0; i < sibs.length; i++) {
+                    if (sibs[i] !== pid && birthyears[sibs[i]] != null) { return birthyears[sibs[i]]; }
+                }
+            }
+            return null;
+        }
         var out = [];
         (rowsByYear || []).forEach(function (ye) {
             var seen = {};
@@ -68,7 +85,7 @@ var StandplassClubStats = (function () {
                 var pid = r.personId;
                 if (!pid || seen[pid]) { return; }
                 seen[pid] = true;
-                var by = birthyears[pid];
+                var by = birthyearFor(pid);
                 if (by == null) { return; } // not collected or API has none
                 var age = ye.year - by;
                 var floor = luftOnly[pid] ? AGE_FLOOR_LUFT : AGE_FLOOR_POWDER;
@@ -112,6 +129,39 @@ var StandplassClubStats = (function () {
             if (CLUB_CHART_METRICS[i].key === v) { return v; }
         }
         return 'shooters';
+    }
+
+    // The chart titles' program suffix: 'alle' covers both families,
+    // a felt/bane filter names just that program.
+    function chartProgramLabel(program) {
+        if (program === 'felt' || program === 'bane') { return program; }
+        return 'felt og bane';
+    }
+
+    // Chart series selection: each series object carries a branch tag
+    // ('felt' | 'bane'); the program filter picks its family — 'alle'
+    // keeps both. Selecting by tag (not array position) keeps the
+    // choice independent of series order.
+    function seriesForProgram(series, program) {
+        series = series || [];
+        if (program === 'felt' || program === 'bane') {
+            return series.filter(function (s) { return s.branch === program; });
+        }
+        return series;
+    }
+
+    // Teardown for a wire-handle map (toplistWires/drilldownWires). A
+    // card absent from the last render leaves its key null (nothing
+    // re-wired it), and Object.keys() still returns null-valued keys —
+    // an unguarded destroy() on a stale null throws mid-render, which
+    // kills the re-render after the URL/buttons already updated (the
+    // program-switch freeze). Handles are destroyed, nulls skipped,
+    // keys DELETED so every pass over a torn-down map is a no-op.
+    function destroyWires(map) {
+        Object.keys(map || {}).forEach(function (wid) {
+            if (map[wid]) { map[wid].destroy(); }
+            delete map[wid];
+        });
     }
 
     function renderMetricToggleHtml(activeMetric) {
@@ -1080,22 +1130,72 @@ var StandplassClubStats = (function () {
                 if (Math.abs(a.y - b.y) > 3) { return a.y - b.y; }
                 return (seriesMean[b.seriesIdx] || 0) - (seriesMean[a.seriesIdx] || 0);
             });
-            var lastAboveY = -Infinity;
             var lastBelowY = Infinity;
+            // Baseline of the lowest label placed ABOVE its dot in this
+            // group — the stack anchor a flipped label must clear.
+            var lastAboveLabelY = -Infinity;
+            // Placements collect first (d + label y + above flag), the
+            // group's text emits after — a later flip may need to LIFT
+            // labels already placed above (below).
+            var placed = [];
             group.forEach(function (d, i) {
                 var labelY;
+                var above = false;
                 if (i === 0) {
                     labelY = d.y - 8;
-                    if (labelY < lastAboveY + 10) { labelY = lastAboveY - 1; }
-                    lastAboveY = labelY;
+                    above = true;
                 } else {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
+                    // A dot near the axis would put its below-label on
+                    // the year ticks (~12px below the plot
+                    // bottom) — never lower than 2px above the axis.
+                    labelY = Math.min(labelY, H - PB - 2);
+                    // …but a dot at that clamp line leaves the clamped
+                    // label on the dot itself (an 8px-font label needs
+                    // ~11px of clearance below its dot). When below
+                    // can't fit, the label flips above its dot —
+                    // stacked at least 10px under any above-label the
+                    // group already placed (the below-cascade's
+                    // spacing) yet never closer than 6px to its own
+                    // dot.
+                    if (labelY - d.y < 11) {
+                        labelY = Math.max(d.y - 8, lastAboveLabelY + 10);
+                        if (labelY > d.y - 6) {
+                            // Near-coincident pair: the 10px stack and
+                            // the 6px dot-clearance cannot BOTH fit —
+                            // lift the group's above-labels instead of
+                            // printing this label on top of the last
+                            // one. The lift is bounded (the dots are
+                            // <8px apart, so <8px up), a lifted label
+                            // stays above its own dot, and the flipped
+                            // one keeps its clearance: both labels end
+                            // stacked ≥10px apart with room to spare
+                            // above a cluster that hugs the axis.
+                            var lift = labelY - (d.y - 6);
+                            placed.forEach(function (p) {
+                                if (p.above) { p.y = Math.max(p.y - lift, PT); }
+                            });
+                            lastAboveLabelY = -Infinity;
+                            placed.forEach(function (p) {
+                                if (p.above) { lastAboveLabelY = Math.max(lastAboveLabelY, p.y); }
+                            });
+                            labelY = d.y - 6;
+                        }
+                        above = true;
+                    }
+                }
+                if (above) {
+                    lastAboveLabelY = Math.max(lastAboveLabelY, labelY);
+                } else {
                     lastBelowY = labelY;
                 }
-                labels += '<text x="' + d.x.toFixed(1) + '" y="' + labelY.toFixed(1)
-                    + '" text-anchor="middle" font-size="8" font-weight="400" fill="' + d.color + '">'
-                    + esc(fmtVal(d.value)) + '</text>';
+                placed.push({ d: d, y: labelY, above: above });
+            });
+            placed.forEach(function (p) {
+                labels += '<text x="' + p.d.x.toFixed(1) + '" y="' + p.y.toFixed(1)
+                    + '" text-anchor="middle" font-size="8" font-weight="400" fill="' + p.d.color + '">'
+                    + esc(fmtVal(p.d.value)) + '</text>';
             });
         });
 
@@ -1136,6 +1236,24 @@ var StandplassClubStats = (function () {
             + '</div>';
 
         return svg;
+    }
+
+    // ── Mestere load-failure scope (the gold card's empty branch) ──────
+    // failedKeys: the rejected year:branch pairs (an array of keys or an
+    // object keyed by them — loadMestereIndexes records an object).
+    // True iff EVERY year + ':' + branch combination is in the failed
+    // set: only a total-scope failure (activeYear × the active
+    // program's branches) reads as "couldn't load"; a partial failure
+    // with zero golds still means no golds.
+    function allFetchesFailed(failedKeys, year, branches) {
+        var failed = {};
+        var keys = Array.isArray(failedKeys) ? failedKeys : Object.keys(failedKeys || {});
+        keys.forEach(function (k) { if (k) { failed[k] = true; } });
+        var all = true;
+        (branches || []).forEach(function (branch) {
+            if (!failed[year + ':' + branch]) { all = false; }
+        });
+        return all;
     }
 
     // ── init / DOM wiring ──────────────────────────────────────────────
@@ -1223,16 +1341,37 @@ var StandplassClubStats = (function () {
             return out;
         }
 
+        // Id-sets for computeAgeSeries's birthyear fallback: the age
+        // walk's rows are canonicalized (a merged account collapses to
+        // one id), but the birthyears files key on whatever id the
+        // scraped rows carried — a person's birthyear can sit under an
+        // old id. Built from the same resolver the row canonicalization
+        // uses; own id wins, siblings are the fallback (see
+        // computeAgeSeries). Per scope, inside the memoized walk.
+        function aliasIdSetsFor(rowsByYear) {
+            var sets = {};
+            (rowsByYear || []).forEach(function (ye) {
+                (ye.rows || []).forEach(function (r) {
+                    var pid = r.personId;
+                    if (!pid || sets[pid]) { return; }
+                    sets[pid] = aliasResolver ? aliasResolver.resolve(pid).ids : [pid];
+                });
+            });
+            return sets;
+        }
+
         // The age-series walk flattens both families (~225k rows) — it is
         // memoized per scope (national / per club) so it runs once, never
         // on toggle clicks or filter changes.
         var getAgeSeriesData = createAgeSeriesCache(function (scopeClub) {
             var out = {};
             ['felt', 'bane'].forEach(function (fam) {
+                var rowsByYear = ageRowsByYear('/data/' + fam, scopeClub);
                 var perYear = computeAgeSeries(
-                    ageRowsByYear('/data/' + fam, scopeClub),
+                    rowsByYear,
                     luftOnlyMaps[fam] || {},
-                    birthyears[fam] || {});
+                    birthyears[fam] || {},
+                    aliasIdSetsFor(rowsByYear));
                 out[fam] = {
                     avg: perYear.map(function (s) { return { year: s.year, value: s.avg }; }),
                     median: perYear.map(function (s) { return { year: s.year, value: s.median }; })
@@ -1247,12 +1386,12 @@ var StandplassClubStats = (function () {
             var data = getAgeSeriesData(scopeClub);
             return {
                 avg: [
-                    { label: 'Felt', color: 'var(--brand-accent)', points: data.felt.avg },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: data.bane.avg }
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: data.felt.avg },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: data.bane.avg }
                 ],
                 median: [
-                    { label: 'Felt', color: 'var(--brand-accent)', points: data.felt.median },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: data.bane.median }
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: data.felt.median },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: data.bane.median }
                 ]
             };
         }
@@ -1260,9 +1399,7 @@ var StandplassClubStats = (function () {
         // The charts react to the alle/felt/bane program filter like every
         // other section on the page: 'alle' shows both family series.
         function visibleSeries(series) {
-            if (activeProgram === 'felt') { return series.slice(0, 1); }
-            if (activeProgram === 'bane') { return series.slice(1); }
-            return series;
+            return seriesForProgram(series, activeProgram);
         }
         var activeYear = isNaN(yearParam) ? CURRENT_YEAR : yearParam;
 
@@ -1290,6 +1427,19 @@ var StandplassClubStats = (function () {
         var toplistSort = {};
         var toplistHidden = {};
         var toplistSpecs = {};
+        // The live state object per toplist table — drilldownState's
+        // pattern: wirePicker captures the state OBJECT at wire time
+        // and reads it on every interaction (checkbox states, the
+        // onToggle merge base), so the column-toggle path must refresh
+        // its properties in place, never hand wiring a fresh snapshot
+        // (an open panel would toggle against stale values).
+        var toplistLiveStates = {};
+        // Destroy handles for the toplist pickers' initial wirings — the
+        // sort listener dies with the innerHTML replacement, but the
+        // picker's document-level outside-click listener does not (the
+        // top3Wire/drilldownWires rule). The surgical re-wire path
+        // tracks nothing: its only listener dies with the table element.
+        var toplistWires = {};
         // Drilldown table interactivity (session-only): sort and
         // column-picker choices per table id plus the spec each table
         // last rendered with (rebuilt every renderDrilldown, consumed by
@@ -1607,29 +1757,31 @@ var StandplassClubStats = (function () {
                     return spec;
                 })()
             ]);
-            toplistSpecs[id] = { columns: columns, defaultSort: { key: valueKey, dir: 'desc' } };
+            var aria = ariaLabel || (title + ' ' + activeYear);
+            // The spec carries rows + ariaLabel too: the column-toggle
+            // path re-renders the card's table surgically from this
+            // spec (rerenderToplistTable), which needs the same inputs
+            // renderTable got here.
+            toplistSpecs[id] = {
+                columns: columns,
+                rows: rows,
+                ariaLabel: aria,
+                defaultSort: { key: valueKey, dir: 'desc' },
+                picker: { buttonLabel: 'Kolonner', toolbar: false }
+            };
             return buildTableCard({
                 title: title,
                 rows: rows,
-                tableHtml: StandplassDataTable.renderTable(id, {
-                    columns: columns,
-                    rows: rows,
-                    ariaLabel: ariaLabel || (title + ' ' + activeYear),
-                    defaultSort: { key: valueKey, dir: 'desc' }
-                }, {
-                    sort: toplistSort[id] || null,
-                    hidden: toplistHidden[id] || {},
-                    runtimeHidden: [],
-                    widthTier: null
-                }),
+                picker: true,
+                tableHtml: StandplassDataTable.renderTable(id, toplistSpecs[id], toplistState(id)),
                 cardClass: 'club-stats-toplist'
             });
         }
 
-        // Overview charts: one chart behind the metric switcher — always
-        // both programs (felt + bane) regardless of the active program
-        // filter. Defined at init level so the toggle's click handler can
-        // re-render just this section.
+        // Overview charts: one chart behind the metric switcher — the
+        // series and title follow the page's program filter ('alle'
+        // shows both programs). Defined at init level so the toggle's
+        // click handler can re-render just this section.
         function renderOverviewChartSection() {
             var feltShooters = [], feltStarts = [], baneShooters = [], baneStarts = [];
             for (var oy = FIRST_YEAR; oy <= CURRENT_YEAR; oy++) {
@@ -1652,18 +1804,18 @@ var StandplassClubStats = (function () {
             if (activeMetric === 'avgAge' || activeMetric === 'medianAge') {
                 var ageSeries = activeMetric === 'avgAge' ? ageChartSeries(null).avg : ageChartSeries(null).median;
                 chart = renderMultiSeriesChart(visibleSeries(ageSeries),
-                    { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', felt og bane', yClamp: true, valueFormat: formatAgeValue })
+                    { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', ' + chartProgramLabel(activeProgram), yClamp: true, valueFormat: formatAgeValue })
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltStarts },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneStarts }]),
-                    { title: 'Totalt antall starter per år: felt og bane' });
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
+                    { title: 'Totalt antall starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltShooters },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneShooters }]),
-                    { title: 'Totalt antall skyttere per år: felt og bane' });
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
+                    { title: 'Totalt antall skyttere per år: ' + chartProgramLabel(activeProgram) });
             }
             return '<section class="ranking-card club-stats-section club-stats-overview" data-club-chart-section>'
                 + '<div class="ranking-card-header"><h2 class="ranking-card-title">Aktivitet i hele Norge</h2></div>'
@@ -1694,18 +1846,18 @@ var StandplassClubStats = (function () {
             if (activeMetric === 'avgAge' || activeMetric === 'medianAge') {
                 var ageSeries = activeMetric === 'avgAge' ? ageChartSeries(resolved).avg : ageChartSeries(resolved).median;
                 chart = renderMultiSeriesChart(visibleSeries(ageSeries),
-                    { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', felt og bane', yClamp: true, valueFormat: formatAgeValue })
+                    { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', ' + chartProgramLabel(activeProgram), yClamp: true, valueFormat: formatAgeValue })
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltStarts },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneStarts }]),
-                    { title: 'Starter per år: felt og bane' });
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
+                    { title: 'Starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
                 chart = renderMultiSeriesChart(visibleSeries([
-                    { label: 'Felt', color: 'var(--brand-accent)', points: feltShooters },
-                    { label: 'Bane', color: 'var(--chart-blue)', points: baneShooters }]),
-                    { title: 'Unike skyttere per år: felt og bane' });
+                    { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
+                    { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
+                    { title: 'Unike skyttere per år: ' + chartProgramLabel(activeProgram) });
             }
 
             // Details table follows the active metric (shared base; the
@@ -1739,10 +1891,8 @@ var StandplassClubStats = (function () {
             // Leaving the drilldown: the top-3 wire (if any) dies with its
             // DOM except the picker's outside-click listener — destroy it.
             if (top3Wire) { top3Wire.destroy(); top3Wire = null; }
-            Object.keys(drilldownWires).forEach(function (wid) {
-                drilldownWires[wid].destroy();
-                drilldownWires[wid] = null;
-            });
+            destroyWires(drilldownWires);
+            destroyWires(toplistWires);
             titleEl.textContent = 'Klubbstatistikk';
             leadEl.innerHTML = 'Topplister og statistikk for skytteklubber. '
                 + 'Data fra skyting.no – kun pistol og revolver (feltskyting og baneskyting).';
@@ -1751,8 +1901,8 @@ var StandplassClubStats = (function () {
             var stats = getStatsForYear(activeYear, activeProgram);
             var prevYear = activeYear - 1;
             var prevStats = getStatsForYear(prevYear, activeProgram);
-            // Same guard as the yoy card: no previous-year data (the
-            // first data year) means no change column at all.
+            // No previous-year data (the first data year) means no
+            // Endring column at all.
             var hasPrevStats = !!(prevStats && Object.keys(prevStats).length);
 
             var byShooters = rankClubs(stats, 'uniqueShooters', { minShooters: 0, minStarts: 0 });
@@ -1760,9 +1910,9 @@ var StandplassClubStats = (function () {
                 byShooters.forEach(function (e) {
                     var prev = prevStats[e.club];
                     // A club absent from the previous year changed by its
-                    // full count (all its shooters are new); the yoy card
-                    // filters such clubs out for ranking fairness, this
-                    // indicator column just reports the arithmetic.
+                    // full count (all its shooters are new); the Endring
+                    // column just reports the arithmetic — it does not
+                    // filter such clubs out for ranking fairness.
                     e.shooterDelta = e.uniqueShooters - (prev ? prev.uniqueShooters : 0);
                 });
             }
@@ -1783,6 +1933,10 @@ var StandplassClubStats = (function () {
                     && goldBranches.indexOf(e.branch) >= 0;
             }).map(function (e) { return e.index; });
             var goldRows = StandplassMestereData.goldRowsByClub(goldIndexes);
+            // Empty gold card: a total-scope load failure (the whole
+            // activeYear × goldBranches set failed to fetch) renders the
+            // person modal's load-failure wording — only an honest
+            // zero-gold scope claims no golds.
             var mesterskapHtml = goldRows.length
                 ? toplistCard('toplist-mesterskap', 'Flest mesterskapsgull (individuelt + lag)',
                     goldRows, 'total', 'Gull', 'Flest mesterskapsgull, individuelt + lag, per klubb',
@@ -1792,8 +1946,10 @@ var StandplassClubStats = (function () {
                     + '<div class="ranking-card-header">'
                     + '<h2 class="ranking-card-title">Flest mesterskapsgull (individuelt + lag)</h2>'
                     + '</div>'
-                    + '<p class="ranking-status-msg">Ingen mesterskapsgull i '
-                    + activeYear + ' for ' + activeProgram + '.</p>'
+                    + '<p class="ranking-status-msg">' + (allFetchesFailed(mestereFailed, activeYear, goldBranches)
+                        ? 'Kunne ikke laste mesterskapsdata.'
+                        : 'Ingen mesterskapsgull i ' + activeYear + ' for ' + activeProgram + '.')
+                    + '</p>'
                     + '</section>';
 
             // Flest stevner arrangert (competition-level organizationName)
@@ -1839,8 +1995,8 @@ var StandplassClubStats = (function () {
                 + '</div>';
 
             // Overview charts: one chart behind the metric switcher —
-            // always both programs (felt + bane) regardless of the active
-            // program filter.
+            // the series and title follow the page's program filter
+            // ('alle' shows both programs).
             var overviewHtml = renderOverviewChartSection();
 
             contentEl.innerHTML = summaryHtml + overviewHtml
@@ -1862,33 +2018,89 @@ var StandplassClubStats = (function () {
             wireToplists();
         }
 
+        function toplistState(tid) {
+            var s = toplistLiveStates[tid];
+            if (!s) {
+                s = toplistLiveStates[tid] = { sort: null, hidden: {}, runtimeHidden: [], widthTier: null };
+            }
+            s.sort = toplistSort[tid] || null;
+            s.hidden = toplistHidden[tid] || {};
+            s.runtimeHidden = [];
+            s.widthTier = null;
+            return s;
+        }
+
+        function rerenderToplistTable(tid) {
+            // Surgical: replace only the toggled card's table element
+            // with a BARE table (columns/rows/ariaLabel/defaultSort
+            // only — no picker, no wrapClass) — re-wrapping would nest
+            // scroll regions (rung-1 lesson) and re-emitting a toolbar
+            // would duplicate the card header's Kolonner button. The
+            // reduced re-wire leaves the header button's live wiring
+            // (and an open dropdown panel) untouched — the drilldown's
+            // rerenderDrilldownTable pattern; the panel stays correct
+            // because toplistState() refreshes the state object that
+            // wiring captured.
+            var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
+            if (!tableEl || !toplistSpecs[tid]) { return; }
+            var spec = toplistSpecs[tid];
+            tableEl.outerHTML = StandplassDataTable.renderTable(tid, {
+                columns: spec.columns,
+                rows: spec.rows,
+                ariaLabel: spec.ariaLabel,
+                defaultSort: spec.defaultSort
+            }, toplistState(tid));
+            wireToplistTable(tid, false);
+        }
+
+        function wireToplistTable(tid, initialWire) {
+            var tableEl = contentEl.querySelector('table[data-dt-id="' + tid + '"]');
+            if (!tableEl || !toplistSpecs[tid]) { return; }
+            var spec = toplistSpecs[tid];
+            // The reduced re-wire carries only what the sort path reads
+            // (columns for defaultDir, defaultSort for flip state) — no
+            // picker, so the header button's existing wiring stays
+            // untouched (wireDrilldownTable's rule).
+            var wireSpec = initialWire ? spec : { columns: spec.columns, defaultSort: spec.defaultSort };
+            var root = tableEl.closest('.ranking-card') || contentEl;
+            // An initial wire replaces any previous one's document-level
+            // outside-click listener (the drilldown rule); the surgical
+            // re-wire's only listener sits on the table element it
+            // replaces, so it tracks nothing.
+            if (initialWire && toplistWires[tid]) {
+                toplistWires[tid].destroy();
+                delete toplistWires[tid];
+            }
+            var wire = StandplassDataTable.wireTable(root, tid, wireSpec, {
+                onSortChange: function (sort) {
+                    toplistSort[tid] = sort;
+                    renderToplists();
+                    // Same focus-restoration convention as the top-3
+                    // mode buttons: the clicked button was destroyed
+                    // with the re-render.
+                    var btn = contentEl.querySelector('table[data-dt-id="' + tid + '"] .dt-sort-btn[data-dt-sort="' + sort.key + '"]');
+                    if (btn) { btn.focus(); }
+                },
+                onColumnsChange: function (hidden) {
+                    toplistHidden[tid] = hidden;
+                    rerenderToplistTable(tid);
+                }
+            }, toplistState(tid));
+            if (initialWire) { toplistWires[tid] = wire; }
+        }
+
         function wireToplists() {
-            // Wire each rendered toplist for sorting. The old tables'
-            // listeners die with the innerHTML replacement, so no
-            // destroy() bookkeeping is needed here (no picker, no
-            // matchMedia tiers on toplists).
+            // Wire each rendered toplist for sorting + the column picker.
+            // The sort listener dies with the innerHTML replacement; the
+            // picker's document-level outside-click listener does not, so
+            // renderToplists destroys the tracked handles at its head (no
+            // matchMedia tiers on toplists). Root is each table's
+            // own card — the drilldown rule: with several pickered
+            // cards under contentEl, only the card scope keeps each
+            // table on its own Kolonner button.
             Object.keys(toplistSpecs).forEach(function (tid) {
                 if (!contentEl.querySelector('table[data-dt-id="' + tid + '"]')) { return; }
-                StandplassDataTable.wireTable(contentEl, tid, toplistSpecs[tid], {
-                    onSortChange: function (sort) {
-                        toplistSort[tid] = sort;
-                        renderToplists();
-                        // Same focus-restoration convention as the top-3
-                        // mode buttons: the clicked button was destroyed
-                        // with the re-render.
-                        var btn = contentEl.querySelector('table[data-dt-id="' + tid + '"] .dt-sort-btn[data-dt-sort="' + sort.key + '"]');
-                        if (btn) { btn.focus(); }
-                    },
-                    onColumnsChange: function (hidden) {
-                        toplistHidden[tid] = hidden;
-                        renderToplists();
-                    }
-                }, {
-                    sort: toplistSort[tid] || null,
-                    hidden: toplistHidden[tid] || {},
-                    runtimeHidden: [],
-                    widthTier: null
-                });
+                wireToplistTable(tid, true);
             });
         }
 
@@ -2032,11 +2244,10 @@ var StandplassClubStats = (function () {
             // The old wires' pickers attached listeners beyond their DOM
             // (outside-click) — destroy them before the swap, exactly as
             // renderToplists does for top3Wire. wireDrilldownTables then
-            // re-wires from scratch.
-            Object.keys(drilldownWires).forEach(function (wid) {
-                drilldownWires[wid].destroy();
-                drilldownWires[wid] = null;
-            });
+            // re-wires from scratch. destroyWires deletes keys, so a card
+            // absent from THIS view (an empty card renders no table and
+            // leaves its key unwired) can't crash the next switch.
+            destroyWires(drilldownWires);
             contentEl.innerHTML = summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote;
             wireTop3();
             wireDrilldownTables();
@@ -2310,9 +2521,14 @@ var StandplassClubStats = (function () {
         // the page already loads every year file, so the 12 small
         // championship indexes ride the same gate). Per-fetch failures
         // are skipped years/branches, never a broken page — the person
-        // modal's mestere-entries pattern.
+        // modal's mestere-entries pattern. Each rejected pair is also
+        // recorded in mestereFailed (keyed 'year:branch') so the gold
+        // card's empty branch can tell a total-scope load failure
+        // from an honest no-golds year (allFetchesFailed).
         var mestereIndexes = [];
+        var mestereFailed = {};
         function loadMestereIndexes() {
+            mestereFailed = {};
             var jobs = [];
             for (var y = FIRST_YEAR; y <= CURRENT_YEAR; y++) {
                 (function (year) {
@@ -2322,7 +2538,10 @@ var StandplassClubStats = (function () {
                                 .then(function (index) {
                                     return { year: year, branch: branch, index: index };
                                 })
-                                .catch(function () { return null; })
+                                .catch(function () {
+                                    mestereFailed[year + ':' + branch] = true;
+                                    return null;
+                                })
                         );
                     });
                 })(y);
@@ -2371,6 +2590,7 @@ var StandplassClubStats = (function () {
 
     return {
         esc: esc,
+        allFetchesFailed: allFetchesFailed,
         computeClubStats: computeClubStats,
         rankClubs: rankClubs,
         buildCompOrganizerIndex: buildCompOrganizerIndex,
@@ -2392,6 +2612,9 @@ var StandplassClubStats = (function () {
         computeAgeSeries: computeAgeSeries,
         formatAgeValue: formatAgeValue,
         normalizeClubChartMetric: normalizeClubChartMetric,
+        chartProgramLabel: chartProgramLabel,
+        seriesForProgram: seriesForProgram,
+        destroyWires: destroyWires,
         renderMetricToggleHtml: renderMetricToggleHtml,
         createAgeSeriesCache: createAgeSeriesCache,
         renderLineChart: renderLineChart,

@@ -575,7 +575,7 @@ var StandplassPersonModalController = (function () {
 
             // opts: { suffix, items, getSelected(), labelNone, labelEmpty?,
             //         searchable?, clearLabel?, selectAllLabel?,
-            //         onToggle(v, checked), onClearAll(), onSelectAll?() }
+            //         onToggle(v, checked), onClearAll(), onSelectAll?(ids) }
             // The bulk pair sits above the list: "Merk alle" (when
             // selectAllLabel is passed) ticks every box, "Fjern alle"
             // unticks every box. Nothing picked means everything shown,
@@ -608,7 +608,7 @@ var StandplassPersonModalController = (function () {
                     getSelected: function () { var s = opts.getSelected(); return s == null ? [] : s; },
                     onToggle: function (v, name, checked) { opts.onToggle(v, checked); dropdown.rebuild(); },
                     onClearAll: function () { opts.onClearAll(); dropdown.rebuild(); },
-                    onSelectAll: opts.onSelectAll ? function () { opts.onSelectAll(); dropdown.rebuild(); } : null
+                    onSelectAll: opts.onSelectAll ? function (ids) { opts.onSelectAll(ids); dropdown.rebuild(); } : null
                 });
                 dropdown.rebuild();
                 liveDropdowns[opts.suffix] = dropdown;
@@ -665,7 +665,7 @@ var StandplassPersonModalController = (function () {
                         selectAllLabel: 'Merk alle',
                         onToggle: function (v, checked) { filters.types = toggleSetValue(filters.types, v, checked); refresh(); },
                         onClearAll: function () { filters.types = []; refresh(); },
-                        onSelectAll: function () { filters.types = knownValues('competitionType'); refresh(); }
+                        onSelectAll: function (ids) { filters.types = ids; refresh(); }
                     });
                 }
                 if (knownValues('discipline').length > 1) {
@@ -679,7 +679,7 @@ var StandplassPersonModalController = (function () {
                         searchable: true,
                         onToggle: function (v, checked) { filters.discs = toggleSetValue(filters.discs, v, checked); refresh(); },
                         onClearAll: function () { filters.discs = []; refresh(); },
-                        onSelectAll: function () { filters.discs = knownValues('discipline'); refresh(); }
+                        onSelectAll: function (ids) { filters.discs = ids; refresh(); }
                     });
                 }
                 if (knownValues('class').length > 1) {
@@ -692,7 +692,7 @@ var StandplassPersonModalController = (function () {
                         selectAllLabel: 'Merk alle',
                         onToggle: function (v, checked) { filters.classes = toggleSetValue(filters.classes, v, checked); refresh(); },
                         onClearAll: function () { filters.classes = []; refresh(); },
-                        onSelectAll: function () { filters.classes = knownValues('class'); refresh(); }
+                        onSelectAll: function (ids) { filters.classes = ids; refresh(); }
                     });
                 }
             }
@@ -767,6 +767,12 @@ var StandplassPersonModalController = (function () {
 
         wireGlobalEscapeHandler();
         ensureModalEl();
+        // Warm the alias-file fetch at create time: ensureAliasResolver
+        // memoizes, so without this eager call the first person click
+        // pays the alias round trip before anything else can start
+        // (open() resolves through the same warmed promise, with the
+        // same cfg.fetchImpl/cfg.aliasesOrigin arguments).
+        ensureAliasResolver();
         // Meritter-tab comp links (delegated once on the persistent
         // modal element -- the buttons are re-rendered per person).
         // Both tabs' comp links open the host's resultfile modal

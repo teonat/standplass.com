@@ -98,7 +98,8 @@ class RenderSection(unittest.TestCase):
                           'public/js/new.js': {'lines': 81.2,
                                               'branches': 70.0}}}
         out = render_section('JS', head, base,
-                             ['public/js/embed.js', 'public/js/new.js'])
+                             ['public/js/embed.js', 'public/js/new.js'],
+                             event_name='pull_request')
         for token in ('main', 'this PR', 'Δ', '61.3', '62.1', '+0.8',
                       'public/js/embed.js', '72.1', '78.4', '+6.3',
                       'public/js/new.js', 'new', '81.2'):
@@ -111,7 +112,8 @@ class RenderSection(unittest.TestCase):
 
     def test_base_none_renders_totals_and_note(self):
         head = {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
-        out = render_section('JS', head, None, [])
+        out = render_section('JS', head, None, [],
+                              event_name='pull_request')
         self.assertIn('62.1', out)
         self.assertIn('| | this PR |', out)
         self.assertIn('delta starts on the next PR', out)
@@ -120,8 +122,58 @@ class RenderSection(unittest.TestCase):
     def test_note_appended_as_muted_line(self):
         head = {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
         out = render_section('JS', head, None, [],
-                             note='untested modules count as 0%')
+                              note='untested modules count as 0%')
         self.assertIn('untested modules count as 0%', out)
+
+
+class EventAwareLabels(unittest.TestCase):
+    """The summary renders on push and schedule runs too (the daily
+    badge refresh + test heartbeat), where base-side coverage —
+    collected for PRs only — leaves base=None. The head-side column
+    label and the no-base note must follow the run's event: 'this PR'
+    only when GITHUB_EVENT_NAME is pull_request, 'this run' for
+    anything else.
+    """
+
+    def HEAD(self):
+        return {'total': {'lines': 62.1, 'branches': 49.4}, 'files': {}}
+
+    def test_pull_request_keeps_this_pr(self):
+        out = render_section('JS', self.HEAD(), None, [],
+                             event_name='pull_request')
+        self.assertIn('| | this PR |', out)
+        self.assertIn('delta starts on the next PR', out)
+        self.assertIn('no base coverage available for this PR', out)
+        self.assertNotIn('this run', out)
+
+    def test_push_says_this_run(self):
+        out = render_section('JS', self.HEAD(), None, [],
+                             event_name='push')
+        self.assertIn('| | this run |', out)
+        self.assertIn('delta starts on the next PR', out)
+        self.assertIn('no base coverage available for this run', out)
+        self.assertNotIn('this PR', out)
+
+    def test_schedule_delta_table_headers_say_this_run(self):
+        base = {'total': {'lines': 61.3, 'branches': 48.9},
+                'files': {'public/js/embed.js': {'lines': 72.1,
+                                                 'branches': 60.0}}}
+        head = {'total': {'lines': 62.1, 'branches': 49.4},
+                'files': {'public/js/embed.js': {'lines': 78.4,
+                                                 'branches': 61.0}}}
+        out = render_section('JS', head, base, ['public/js/embed.js'],
+                             event_name='schedule')
+        self.assertIn('| | main | this run | Δ |', out)
+        self.assertIn('| file | main | this run | Δ |', out)
+        self.assertNotIn('this PR', out)
+
+    def test_absent_event_name_defaults_to_this_run(self):
+        # main() passes os.environ.get('GITHUB_EVENT_NAME'), which is
+        # None outside Actions — a run with no event context is not a
+        # PR, so it must not wear the PR flavor.
+        out = render_section('JS', self.HEAD(), None, [])
+        self.assertIn('| | this run |', out)
+        self.assertNotIn('this PR', out)
 
 
 class AnnotationLines(unittest.TestCase):

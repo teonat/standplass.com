@@ -167,6 +167,12 @@ var StandplassTerminlistePage = (function () {
             if (currentAbort) { currentAbort.abort(); }
             currentAbort = new AbortController();
             var thisAbort = currentAbort;
+            // Clear the previous year's rows together with the
+            // placeholder: the tier-flip handler re-renders whenever
+            // widgetRows is non-empty, so a width flip mid-fetch would
+            // otherwise paint the OLD year's rows under the new year's
+            // button.
+            widgetRows = [];
             tableWrapEl.innerHTML = '<p class="ranking-status-msg">Laster…</p>';
             var url = StandplassTerminlistePage.buildCompetitionListUrl({
                 pageIndex: 0, pageSize: 15, fra: selectedYear + '-01-01', til: selectedYear + '-12-31', orgIds: [orgId]
@@ -358,8 +364,8 @@ var StandplassTerminlistePage = (function () {
             // filtering). Selecting all branches only WIDENS the group
             // candidates, so selected groups stay valid — no pruning
             // (unlike onToggle, which handles shrinks).
-            onSelectAll: function () {
-                selectedBranchIds = branchlistData.branches.map(function (b) { return b.id; });
+            onSelectAll: function (ids) {
+                selectedBranchIds = ids;
                 grenDropdown.rebuild();
                 groupDropdown.rebuild();
                 setUrlParam('t_gren', StandplassTerminlistePage.encodeIdList(selectedBranchIds) || null);
@@ -444,8 +450,8 @@ var StandplassTerminlistePage = (function () {
                 setUrlParam('t_type', null);
                 fetchAndRender(true);
             },
-            onSelectAll: function () {
-                selectedTypeIds = allTypes.map(function (t) { return t.id; });
+            onSelectAll: function (ids) {
+                selectedTypeIds = ids;
                 typeDropdown.rebuild();
                 setUrlParam('t_type', StandplassTerminlistePage.encodeIdList(selectedTypeIds) || null);
                 fetchAndRender(true);
@@ -476,13 +482,12 @@ var StandplassTerminlistePage = (function () {
                 setUrlParam('t_group', null);
                 fetchAndRender(true);
             },
-            // All groups for the currently selected branches (the
-            // dropdown's own candidate set) — an empty branch
-            // selection means every branch, so from the default state
-            // this is every group there is.
-            onSelectAll: function () {
-                selectedGroupIds = StandplassTerminlistePage.groupsForBranches(branchlistData.branches, selectedBranchIds)
-                    .map(function (g) { return g.id; });
+            // The passed array is the dropdown's own candidate set
+            // (all groups for the currently selected branches) — an
+            // empty branch selection means every branch, so from the
+            // default state this is every group there is.
+            onSelectAll: function (ids) {
+                selectedGroupIds = ids;
                 groupDropdown.rebuild();
                 setUrlParam('t_group', StandplassTerminlistePage.encodeIdList(selectedGroupIds) || null);
                 fetchAndRender(true);

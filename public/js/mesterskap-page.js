@@ -86,16 +86,7 @@ var StandplassMesterskapPage = (function () {
     // implementation for the unified page: every dropdown always in
     // the markup, availability data-driven at runtime by what the
     // loaded rows carry). Static markup only — widget items are
-    // injected at runtime through textContent, no escaping surface.    // Select-all stores ids, never the {id, name} label objects the
-    // mesterskapstype dropdown's items carry — every other dropdown's
-    // raw items are the ids themselves, and the filter state must hold
-    // one shape for matching, labels and the URL codec alike.
-    function toItemIds(items) {
-        return (items || []).map(function (n) {
-            return typeof n === 'string' ? n : n.id;
-        });
-    }
-
+    // injected at runtime through textContent, no escaping surface.
     function dropdownGroup(param, label, listLabel) {
         return '<div class="filter-group">'
             + '<label>' + label + '</label>'
@@ -401,6 +392,27 @@ var StandplassMesterskapPage = (function () {
         };
     }
 
+    // Selections can outlive the year's item list (pick an øvelse in
+    // 2026, switch to a year without it): the count label says
+    // "1 valgt" but the panel offered nothing to uncheck — only Fjern
+    // alle reached it. Stale ids join the item list, ticked and labeled
+    // by the id (øvelse/klasse/krets ids are their display names) with
+    // the year noted, so the panel can always reach every selected id.
+    // Selecting them stays an OR-list no-op for the year (no rows
+    // carry them), and Merk alle including them changes nothing.
+    function mergeStaleItems(items, selected, yearLabel) {
+        var out = (items || []).slice();
+        var have = {};
+        out.forEach(function (it) { have[it.id] = true; });
+        (selected || []).forEach(function (id) {
+            if (!have[id]) {
+                out.push({ id: id, name: id + ' (ikke i ' + yearLabel + ')' });
+                have[id] = true;
+            }
+        });
+        return out;
+    }
+
     // Gren=alle merge: a failed branch fetch passes null and vanishes —
     // the other branch renders (both null → the page's failed-year card).
     function mergeMestereIndexes(indexes) {
@@ -495,6 +507,17 @@ var StandplassMesterskapPage = (function () {
     // pre-sorted rows. Single-type views open unsorted (page order).
     function initialSortFor(rows) {
         return typesPresent(rows).length > 1 ? { key: 'typeRank', dir: 'asc' } : null;
+    }
+
+    // A user sort keyed on a column the rebuilt view's spec lacks
+    // would silently reorder that view by raw row values (km view's
+    // region column persisting into the mixed view) — the key must be
+    // among the new spec's column keys for the sort to survive the
+    // rebuild.
+    function sortFitsSpec(sort, spec) {
+        if (sort == null) { return true; }
+        var cols = (spec && spec.columns) || [];
+        return cols.some(function (c) { return c.key === sort.key; });
     }
 
     // The message-only empty card for a year that failed to load or
@@ -731,7 +754,12 @@ var StandplassMesterskapPage = (function () {
                 typeSelect.value = '';
                 rebuildWidgets();
             }
-            setUrlParam('gren', gren);
+            // Sync BEFORE load: the param cleanup (dropping the dead
+            // filter params the reset just emptied) lives in syncUrl,
+            // which otherwise only runs through load()'s success path —
+            // a failed post-switch load would leave stale params in the
+            // URL to rehydrate on reload.
+            syncUrl();
             load();
         }
         reflectGren();
@@ -766,11 +794,11 @@ var StandplassMesterskapPage = (function () {
                 selectAllBtn: root.getElementById('mesterskap-' + param + '-select'),
                 labelNone: labelAll,
                 getItems: function () {
-                    return itemsFn().map(function (n) {
+                    return mergeStaleItems(itemsFn().map(function (n) {
                         // strings pass through as {id, name}; objects
                         // (the mesterskapstype NM/DM/KM labels) as-is.
                         return typeof n === 'string' ? { id: n, name: n } : n;
-                    });
+                    }), filters[selKey], ar);
                 },
                 getSelected: function () { return filters[selKey]; },
                 onToggle: function (id, name, checked) {
@@ -786,8 +814,8 @@ var StandplassMesterskapPage = (function () {
                     dropdown.rebuild();
                     applyFilters();
                 },
-                onSelectAll: function () {
-                    filters[selKey] = toItemIds(itemsFn());
+                onSelectAll: function (ids) {
+                    filters[selKey] = ids;
                     dropdown.rebuild();
                     applyFilters();
                 }
@@ -1017,6 +1045,12 @@ var StandplassMesterskapPage = (function () {
                 return;
             }
             spec = tableSpecFor(rows);
+            // A sort keyed on a column this view lacks would reorder
+            // it by raw row values — drop it back to the view's own
+            // initial sort.
+            if (!sortFitsSpec(tableSort, spec)) {
+                tableSort = initialSortFor(rows);
+            }
             contentEl.innerHTML = StandplassDataTable.renderTable(
                 TABLE_ID, spec, tableState());
             wire(true);
@@ -1139,15 +1173,16 @@ var StandplassMesterskapPage = (function () {
         resolveFilters: resolveFilters,
         filterParams: filterParams,
         filterBarMarkup: filterBarMarkup,
-        toItemIds: toItemIds,
         tableSpecFor: tableSpecFor,
         bareSpec: bareSpec,
         mergeMestereIndexes: mergeMestereIndexes,
+        mergeStaleItems: mergeStaleItems,
         stampGren: stampGren,
         regionDropdownsFor: regionDropdownsFor,
         regionFilterAvailability: regionFilterAvailability,
         resolveActivation: resolveActivation,
         initialSortFor: initialSortFor,
+        sortFitsSpec: sortFitsSpec,
         emptyYearCard: emptyYearCard,
         init: init
     };

@@ -288,6 +288,15 @@ var StandplassNorgesfeltPage = (function () {
         // panel right-aligns against the anchor, so the button sits
         // exactly where the panel opens; the filter row's
         // align-items: flex-end puts it on the controls' baseline.
+        // A button with no wiring is explicitly inert (disabled): the
+        // search picker wires against a default spec at init (below),
+        // while the toppliste picker has no possible spec before data
+        // (its specs are keyed by discipline names only the fetched
+        // JSON carries, and toplisteCardSpec yields null for empty
+        // rows) — its button stays disabled until the first renderCards
+        // wires it, and re-disables whenever no cards exist to list.
+        var sokPickerBtn = null;
+        var toppPickerBtn = null;
         [panelSok, panelTopp].forEach(function (panel) {
             var filters = panel.querySelector('.ranking-filters');
             if (!filters) { return; }
@@ -300,6 +309,7 @@ var StandplassNorgesfeltPage = (function () {
             pickerBtn.setAttribute('aria-haspopup', 'true');
             pickerBtn.setAttribute('aria-expanded', 'false');
             pickerBtn.textContent = 'Kolonner';
+            if (panel === panelSok) { sokPickerBtn = pickerBtn; } else { toppPickerBtn = pickerBtn; }
             wrap.appendChild(pickerBtn);
             filters.appendChild(wrap);
         });
@@ -323,6 +333,7 @@ var StandplassNorgesfeltPage = (function () {
             if (!searchSpec) {
                 if (searchPickerWire) { searchPickerWire.destroy(); searchPickerWire = null; }
                 searchPickerSig = null;
+                if (sokPickerBtn) { sokPickerBtn.disabled = true; }
                 return;
             }
             var sig = currentWidthTier + '|' + searchSpec.columns.map(function (c) { return c.key; }).join(',');
@@ -334,6 +345,7 @@ var StandplassNorgesfeltPage = (function () {
                     renderSearchTable();
                 }
             }, searchTableState());
+            if (sokPickerBtn) { sokPickerBtn.disabled = false; }
             searchPickerSig = sig;
         }
 
@@ -344,6 +356,7 @@ var StandplassNorgesfeltPage = (function () {
             if (!first) {
                 if (toppPickerWire) { toppPickerWire.destroy(); toppPickerWire = null; }
                 toppPickerSig = null;
+                if (toppPickerBtn) { toppPickerBtn.disabled = true; }
                 return;
             }
             var sig = currentWidthTier + '|' + toplisteSpecs[first].columns.map(function (c) { return c.key; }).join(',');
@@ -355,6 +368,7 @@ var StandplassNorgesfeltPage = (function () {
                     renderCards();
                 }
             }, cardTableState(first));
+            if (toppPickerBtn) { toppPickerBtn.disabled = false; }
             toppPickerSig = sig;
         }
 
@@ -445,6 +459,10 @@ var StandplassNorgesfeltPage = (function () {
             if (!filtered.length) {
                 searchSpec = null;
                 tableWrap.innerHTML = '<p class="ranking-status-msg">Ingen treff.</p>';
+                // Mirror the toppliste empty branch: destroy the stale
+                // wiring so the picker never keeps the pre-empty column
+                // set (and the button goes inert until rows return).
+                wireSearchPicker();
                 return;
             }
             var showDiscCol = !activeDisc;
@@ -615,6 +633,20 @@ var StandplassNorgesfeltPage = (function () {
             clubWidget.rebuild();
         }
 
+        // Kolonner functional from init, where a sensible default spec
+        // exists: the search table's column set depends only on the
+        // URL params (the discipline filter and the result type),
+        // never on the data — an empty-rows spec with exactly the
+        // first render's columns is that default, so the search button
+        // works before the first render (a toggle lands in sokHidden;
+        // the first render applies it). The toppliste picker has no
+        // such default (see the injection comment above), so its call
+        // here only lands in the explicitly-inert state until data
+        // arrives.
+        searchSpec = searchTableSpec([], !activeDisc, activeType);
+        wireSearchPicker();
+        wireTopplistePicker();
+
         window.fetch(dataUrl).then(function (r) {
             if (!r.ok) { throw new Error(String(r.status)); }
             return r.json();
@@ -633,6 +665,11 @@ var StandplassNorgesfeltPage = (function () {
             statusEl.textContent = '';
             tableWrap.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste norgesfelt-data.</p>';
             cardsWrap.innerHTML = '<p class="ranking-status-msg ranking-error">Kunne ikke laste norgesfelt-data.</p>';
+            // Mirror the "Ingen treff" branch: null the search spec and
+            // re-wire so the Kolonner button goes inert (its toggles
+            // would otherwise land in sokHidden with nothing rendered).
+            searchSpec = null;
+            wireSearchPicker();
         });
     }
 

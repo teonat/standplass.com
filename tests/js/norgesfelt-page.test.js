@@ -208,6 +208,34 @@ assert.ok(nfSrc.indexOf('filters.appendChild') >= 0,
     'the Kolonner button is appended into the filter row');
 assert.ok(nfSrc.indexOf('searchPickerSig') >= 0 && nfSrc.indexOf('toppPickerSig') >= 0,
     'both pickers guard re-wiring by a column-set signature');
+// ── pickers wired at init and on empty ──────────────────────────────
+// The Kolonner buttons used to be dead until the first render wired
+// them, and the search "Ingen treff" branch replaced the DOM without
+// re-wiring (the toppliste empty branch did). Now: the search picker
+// wires against a default empty-rows spec at init (its column set
+// derives from the URL params alone), the toppliste button — no spec
+// can exist before data — is explicitly inert (disabled) until the
+// first render wires it, and the empty branch re-wires like its
+// toppliste twin.
+var initSpecIdx = nfSrc.indexOf('searchSpec = searchTableSpec([], !activeDisc, activeType)');
+assert.ok(initSpecIdx >= 0,
+    'init: the search picker wires against a default empty-rows spec (columns derive from the URL params alone)');
+assert.ok(nfSrc.indexOf('wireSearchPicker();', initSpecIdx) >= 0,
+    'init: the default spec is actually wired before the data fetch');
+['sokPickerBtn', 'toppPickerBtn'].forEach(function (btn) {
+    assert.ok(nfSrc.indexOf(btn + '.disabled = true') >= 0 && nfSrc.indexOf(btn + '.disabled = false') >= 0,
+        btn + ' is explicitly inert (disabled) whenever its picker has no wiring, enabled when wired');
+});
+var emptyIdx = nfSrc.indexOf('Ingen treff.</p>');
+assert.ok(emptyIdx >= 0
+    && nfSrc.indexOf('wireSearchPicker();', emptyIdx) >= 0
+    && nfSrc.indexOf('wireSearchPicker();', emptyIdx) < nfSrc.indexOf('return;', emptyIdx),
+    'the search "Ingen treff" branch re-wires (destroys the stale wiring), mirroring the toppliste empty branch');
+var nfFailIdx = nfSrc.indexOf('Kunne ikke laste norgesfelt-data.');
+assert.ok(nfFailIdx >= 0
+    && nfSrc.indexOf('searchSpec = null;', nfFailIdx) >= 0
+    && nfSrc.indexOf('wireSearchPicker();', nfFailIdx) >= 0,
+    'the fetch-failure path nulls the search spec and re-wires — the Kolonner button goes inert, not enabled-but-dead');
 var cssSrc = fs.readFileSync(__dirname + '/../../public/styles.css', 'utf8');
 assert.ok(cssSrc.indexOf('norgesfelt-mobile-hide') < 0 && cssSrc.indexOf('norgesfelt-tablet-hide') < 0
     && cssSrc.indexOf('terminliste-mobile-hide') < 0 && cssSrc.indexOf('terminliste-tablet-hide') < 0,

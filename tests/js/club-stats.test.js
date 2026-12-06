@@ -204,6 +204,28 @@ assert.strictEqual(defaultFiltered[0].club, 'Klubb A');
         'computeYearOverYear is retired — nothing may reference it');
 })();
 
+// ── allFetchesFailed: total-scope mestere load failure ────────────────
+// The gold card's empty branch distinguishes "couldn't load" from "no
+// golds": only when EVERY year:branch fetch in the active scope failed
+// does the card claim a load error (the person modal's wording). A
+// partial failure (one branch loaded) with zero golds still reads as
+// no golds.
+
+assert.strictEqual(CS.allFetchesFailed(['2026:felt', '2026:bane'], 2026, ['felt', 'bane']),
+    true, 'both branches failed → total scope failure');
+assert.strictEqual(CS.allFetchesFailed(['2026:felt'], 2026, ['felt', 'bane']),
+    false, 'one branch loaded → not a total failure');
+assert.strictEqual(CS.allFetchesFailed([], 2026, ['felt', 'bane']),
+    false, 'nothing recorded failed → not a total failure');
+assert.strictEqual(CS.allFetchesFailed(null, 2026, ['felt', 'bane']),
+    false, 'null failed set → not a total failure');
+assert.strictEqual(CS.allFetchesFailed({ '2025:felt': true, '2025:bane': true }, 2025, ['felt', 'bane']),
+    true, 'failedKeys may be an object keyed by year:branch');
+assert.strictEqual(CS.allFetchesFailed(['2025:felt'], 2025, ['felt', 'bane']),
+    false, 'a failed key from another year does not count');
+assert.strictEqual(CS.allFetchesFailed(['2026:felt', '2026:bane'], 2026, ['felt']),
+    true, 'failed keys outside the asked scope are harmless');
+
 // ── renderLineChart ────────────────────────────────────────────────────
 
 var chartData = [
@@ -407,6 +429,173 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     var colY = dotAt(p2, colX, 'var(--brand-accent)');
     assert.ok(feltLy < colY, 'mostly-above series labels above the shared point');
     assert.ok(baneLy > colY, 'other series labels below the shared point');
+})();
+
+// Below-dot labels stay clear of the x-axis year ticks: the plot bottom
+// is H − PB (132) and the year text sits ~12px lower, so a below-label
+// must never pass H − PB − 2 (130) — a dot near the axis would otherwise
+// put its label on top of the year text.
+(function () {
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 20 }, { year: 2022, value: 20 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
+    ], { title: 'Axis clamp' });
+    var belowLabels = [];
+    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+        if (/fill="var\(--chart-blue\)"/.test(m)) {
+            belowLabels.push(Number(/ y="([0-9.]+)"/.exec(m)[1]));
+        }
+    });
+    assert.ok(belowLabels.length >= 2, 'lower series labels found');
+    var H = 160, PB = 28;
+    belowLabels.forEach(function (y) {
+        assert.ok(y <= H - PB - 2, 'below-label stays above the axis (y ' + y + ' ≤ ' + (H - PB - 2) + ')');
+    });
+})();
+
+// A below-label that the axis clamp pulls onto its own dot flips ABOVE the
+// dot instead. Real-data shape (a felt-dominant club's Unike skyttere in
+// "alle" view): felt ~40, bane ~3 on the 0-based scale puts the bane dots
+// ~8px above the axis, and a label clamped to 2px above the axis lands on
+// the dot — an 8px-font label needs ≥11px of clearance below its dot.
+(function () {
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 43 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
+    ], { title: 'Squash' });
+    var dots = [], labels = [];
+    (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+        dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
+                    color: /fill="([^"]+)"/.exec(m)[1] });
+    });
+    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+        labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
+                     color: /fill="([^"]+)"/.exec(m)[1] });
+    });
+    dots.forEach(function (d) {
+        var l = labels.filter(function (t) { return Math.abs(t.x - d.x) < 0.05 && t.color === d.color; })[0];
+        assert.ok(l, 'label found for dot at x=' + d.x + ' (' + d.color + ')');
+        var gap = l.y - d.y;
+        assert.ok(gap <= -5 || gap >= 11,
+            'label clears its dot: ' + gap.toFixed(1) + 'px from dot center (either ≥5 above or ≥11 below)');
+    });
+    // The flip must not over-trigger: a lower series whose below-label
+    // fits (dot well off the axis) keeps it below the dot.
+    var svg2 = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 50 }, { year: 2022, value: 52 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 42 }] }
+    ], { title: 'Squash - fits below' });
+    (svg2.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+        if (!/fill="var\(--chart-blue\)"/.test(m)) { return; }
+        var dx = Number(/cx="([0-9.]+)"/.exec(m)[1]), dy = Number(/cy="([0-9.]+)"/.exec(m)[1]);
+        var l2 = (svg2.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || [])
+            .filter(function (t) { return /fill="var\(--chart-blue\)"/.test(t) && Math.abs(Number(/ x="([0-9.]+)"/.exec(t)[1]) - dx) < 0.05; })[0];
+        assert.ok(l2, 'fitting label found');
+        var gap2 = Number(/ y="([0-9.]+)"/.exec(l2)[1]) - dy;
+        assert.ok(gap2 >= 11, 'a below-label that fits stays below its dot (' + gap2.toFixed(1) + 'px)');
+    });
+})();
+
+// The flipped label stacks clear of the group's above-label: a close
+// felt/bane pair near the axis (the lower dot's below-label flipped
+// above) must keep the two labels ≥10px apart — the same stack spacing
+// the below-cascade uses — and ≥6px clear of its own dot, instead of
+// crashing into either. Geometry: 2022's felt 13.75 sets the 0-based
+// scale; 2021's felt 2.125 / bane 1 puts the dots 9px apart, ~8-10px
+// above the axis, so the bane label flips.
+(function () {
+    function parse(svg) {
+        var dots = [], labels = [];
+        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
+                        color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
+                         color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        return { dots: dots, labels: labels };
+    }
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 2.125 }, { year: 2022, value: 13.75 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
+    ], { title: 'Close pair stack' });
+    var p = parse(svg);
+    // The 2021 group: felt label above the felt dot, bane label flipped.
+    var feltDot = p.dots.filter(function (d) { return d.color === 'var(--brand-accent)'; })
+        .sort(function (a, b) { return b.y - a.y; })[0]; // lowest felt dot = 2021
+    var x = feltDot.x;
+    var baneDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--chart-blue)'; })[0];
+    var feltLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--brand-accent)'; })[0];
+    var baneLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--chart-blue)'; })[0];
+    assert.ok(feltDot && baneDot && feltLbl && baneLbl, 'both dots and labels found at the close pair');
+    assert.ok(baneDot.y - baneLbl.y >= 5.95, 'flipped label stays ≥6px clear of its own dot');
+    assert.ok(baneLbl.y >= feltLbl.y + 9.95,
+        'flipped label stacks ≥10px below the above-label (' + baneLbl.y.toFixed(1) + ' vs ' + feltLbl.y.toFixed(1) + ')');
+})();
+
+// A near-coincident pair (dots < 8px apart) near the axis: the flipped
+// label's 10px stack and its 6px dot-clearance cannot both fit between
+// the two labels as placed — the group's above-label LIFTS to make
+// room, so both constraints hold. Real-data shape: a club whose felt
+// line runs to 24 while 2021 sat at felt 2 / bane 3 (dots ~4.6px apart
+// near the axis).
+(function () {
+    function parse(svg) {
+        var dots = [], labels = [];
+        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
+                        color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
+                         color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        return { dots: dots, labels: labels };
+    }
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 2 }, { year: 2022, value: 24 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
+    ], { title: 'Near-coincident lift' });
+    var p = parse(svg);
+    // The 2021 group: bane (3) is the upper dot, felt (2) the lower.
+    var x = p.dots.filter(function (d) { return d.color === 'var(--chart-blue)'; })
+        .sort(function (a, b) { return a.x - b.x; })[0].x; // leftmost bane dot = 2021
+    var baneDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--chart-blue)'; })[0];
+    var feltDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--brand-accent)'; })[0];
+    var baneLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--chart-blue)'; })[0];
+    var feltLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--brand-accent)'; })[0];
+    assert.ok(baneDot && feltDot && baneLbl && feltLbl, 'both dots and labels found at the near-coincident pair');
+    assert.ok(feltDot.y - feltLbl.y >= 5.95, 'flipped label (the lower dot\'s) keeps ≥6px clear of its own dot');
+    assert.ok(feltLbl.y - baneLbl.y >= 9.95,
+        'labels stack ≥10px apart after the lift (' + feltLbl.y.toFixed(1) + ' vs ' + baneLbl.y.toFixed(1) + ')');
+    assert.ok(baneLbl.y < baneDot.y, 'the lifted above-label stays above its own dot');
+})();
+
+// destroyWires: teardown for a wire-handle map. A card absent from the
+// last render leaves its key null (nothing re-wired it), and
+// Object.keys() still returns null-valued keys — an unguarded
+// destroy() on a stale null is the program-switch crash where the
+// buttons update but the content never re-renders (the render throws
+// before the innerHTML swap). Handles are destroyed exactly once,
+// nulls are skipped, and the map ends EMPTY (keys deleted, not nulled)
+// so a second pass is a no-op.
+(function () {
+    var destroyed = [];
+    var map = {
+        'mest-aktive': { destroy: function () { destroyed.push('mest-aktive'); } },
+        'arrangerte-stevner': null, // absent from the last render
+        'klassefordeling': { destroy: function () { destroyed.push('klassefordeling'); } }
+    };
+    CS.destroyWires(map);
+    assert.ok(destroyed.indexOf('mest-aktive') !== -1 && destroyed.indexOf('klassefordeling') !== -1,
+        'live handles are destroyed');
+    assert.ok(destroyed.length === 2, 'null entries are skipped, never called');
+    assert.ok(Object.keys(map).length === 0, 'the map is empty afterwards (keys deleted, not nulled)');
+    CS.destroyWires(map); // second pass over the emptied map
+    assert.ok(true, 'a second pass is a no-op (no throw)');
+    CS.destroyWires(null); // a never-initialized map
+    assert.ok(true, 'a null map is a no-op (no throw)');
 })();
 
 // Single series with < 2 points → message
@@ -1119,6 +1308,53 @@ assert.strictEqual(CS.isLuftDiscipline(''), false);
     assert.strictEqual(series2[0].avg, 37.3, 'avg rounds to 1 decimal (37.25 → 37.3)');
 })();
 
+// computeAgeSeries idSet: merged-account birthyear fallback across
+// sibling ids. The age walk's rows are canonicalized (a merged
+// skyting.no account collapses to one id), but the birthyears files
+// key on whatever id the scraped rows carried — the birthyear can sit
+// under an OLD id. Optional 4th param (personId → the person's alias
+// ids, own id included or not — own is always checked first):
+// own id's birthyear wins; the first sibling id with one is the
+// fallback; no birthyear anywhere → the shooter stays excluded —
+// never invented.
+(function () {
+    var rowsByYear = [{ year: 2026, rows: [
+        { personId: 'new', discipline: 'Finfelt' }
+    ]}];
+
+    // Own id wins over a sibling's (different) birthyear.
+    var ownWins = CS.computeAgeSeries(rowsByYear, {}, { new: 2010, old: 2000 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(ownWins[0].count, 1);
+    assert.strictEqual(ownWins[0].avg, 16, 'own id birthyear wins (2010), not the sibling\'s 2000');
+
+    // Sibling fallback: own id absent from the map entirely.
+    var sibFalls = CS.computeAgeSeries(rowsByYear, {}, { old: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(sibFalls[0].count, 1, 'a sibling-recorded birthyear admits the shooter');
+    assert.strictEqual(sibFalls[0].avg, 16, 'age computed from the sibling\'s birthyear');
+
+    // Own id polled but null ("API has none") also falls back — the
+    // old id's recorded value is the same human's real birthyear.
+    var nullFalls = CS.computeAgeSeries(rowsByYear, {}, { new: null, old: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(nullFalls[0].count, 1, 'own-null falls back to the sibling\'s value');
+
+    // First sibling with a value wins when an earlier one is null.
+    var firstSib = CS.computeAgeSeries(rowsByYear, {}, { old1: null, old2: 2010 },
+        { new: ['new', 'old1', 'old2'] });
+    assert.strictEqual(firstSib[0].avg, 16, 'a null sibling is skipped for the next one with a birthyear (old2\'s 2010)');
+
+    // Absent everywhere → the shooter stays excluded, the year omitted.
+    var absent = CS.computeAgeSeries(rowsByYear, {}, { someoneElse: 2010 },
+        { new: ['new', 'old'] });
+    assert.strictEqual(absent.length, 0, 'no birthyear anywhere → the series stays absent');
+
+    // No idSet at all → today's behavior: only the row's own id is read.
+    var noSet = CS.computeAgeSeries(rowsByYear, {}, { old: 2010 });
+    assert.strictEqual(noSet.length, 0, 'without idSet, sibling-only birthyears stay unused');
+})();
+
 // formatAgeValue: 1 decimal, trailing .0 trimmed.
 assert.strictEqual(CS.formatAgeValue(47), '47');
 assert.strictEqual(CS.formatAgeValue(47.5), '47.5');
@@ -1134,6 +1370,34 @@ assert.strictEqual(CS.normalizeClubChartMetric('age'), 'shooters', 'pre-split ag
 assert.strictEqual(CS.normalizeClubChartMetric('shooters'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric('garbage'), 'shooters');
 assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
+
+// chartProgramLabel: the chart titles' program suffix follows the
+// page's program filter.
+assert.strictEqual(CS.chartProgramLabel('alle'), 'felt og bane');
+assert.strictEqual(CS.chartProgramLabel('felt'), 'felt');
+assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
+
+// seriesForProgram: chart series are selected by their branch tag, not
+// array position — 'alle' keeps both, felt/bane picks its family from
+// any series order.
+(function () {
+    var baneFirst = [
+        { label: 'Bane', branch: 'bane' },
+        { label: 'Felt', branch: 'felt' }
+    ];
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'alle'), baneFirst,
+        "'alle' keeps both series");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'felt'),
+        [{ label: 'Felt', branch: 'felt' }],
+        "'felt' picks the felt series by tag, even from a bane-first array");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'bane'),
+        [{ label: 'Bane', branch: 'bane' }],
+        "'bane' picks the bane series by tag");
+    assert.deepStrictEqual(CS.seriesForProgram(baneFirst, 'garbage'), baneFirst,
+        'unknown program falls back to both series');
+    assert.deepStrictEqual(CS.seriesForProgram(null, 'felt'), [],
+        'null series → empty selection');
+})();
 
 (function () {
     var html = CS.renderMetricToggleHtml('starts');
@@ -1271,12 +1535,80 @@ assert.strictEqual(CS.normalizeClubChartMetric(null), 'shooters');
         'renderToplists builds the gold card through goldRowsByClub');
     assert.ok(src.indexOf("toplistCard('toplist-mesterskap'", renderIdx) !== -1,
         'the gold card renders via toplistCard');
-    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1,
-        'the gold card slices mestereIndexes by year + program');
+    assert.ok(src.indexOf('mestereIndexes.filter', renderIdx) !== -1
+        && src.indexOf('e.year === activeYear', renderIdx) !== -1
+        && src.indexOf('goldBranches.indexOf(e.branch)', renderIdx) !== -1,
+        'the gold card filters mestereIndexes by year + program (both filter terms pinned)');
     assert.ok(src.indexOf('toplist-yoy') === -1,
         'the retired størst-økning card is fully gone');
+    // The empty gold card's two faces: no golds (honest empty scope) vs
+    // total-scope load failure (the person modal's wording). Both
+    // branch through allFetchesFailed over mestereFailed.
     assert.ok(src.indexOf("Ingen mesterskapsgull i '") !== -1,
-        'empty scope renders the message-only card');
+        'empty scope renders the no-golds message');
+    assert.ok(src.indexOf("'Kunne ikke laste mesterskapsdata.'") !== -1,
+        'total-scope load failure renders the load-failure message');
+    assert.ok(src.indexOf('allFetchesFailed(mestereFailed, activeYear, goldBranches)') !== -1,
+        'the empty branch decides through allFetchesFailed over the active scope');
+    // The age-series walk passes alias id-sets to computeAgeSeries, so
+    // a birthyear recorded under a merged account's old id still
+    // admits the (canonicalized) shooter to the age stats.
+    assert.ok(src.indexOf('aliasIdSetsFor(rowsByYear)') !== -1
+        && src.indexOf('function aliasIdSetsFor') !== -1,
+        'the age-series caller passes per-person alias id-sets (the resolver\'s full id-set)');
+    assert.ok(src.indexOf('aliasResolver.resolve(pid).ids') !== -1,
+        'the id-sets come from the same resolver the row canonicalization uses');
+})();
+
+// ── Source-scan pins: the toplist picker survives column toggles ──────
+// onColumnsChange re-renders only the toggled card's table — the
+// drilldown's surgical pattern (rerenderDrilldownTable) — so the card
+// header's Kolonner button and its open dropdown panel survive every
+// column check. The sort path keeps its full re-render.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+    var wireTableIdx = src.indexOf('function wireToplistTable');
+    assert.ok(wireTableIdx !== -1, 'wireToplistTable exists');
+    var changeIdx = src.indexOf('onColumnsChange: function (hidden) {', wireTableIdx);
+    assert.ok(changeIdx !== -1, 'the toplist wiring wires onColumnsChange');
+    var changeEnd = src.indexOf('},', changeIdx);
+    var changeBody = src.slice(changeIdx, changeEnd);
+    assert.ok(changeBody.indexOf('rerenderToplistTable(tid)') !== -1,
+        'onColumnsChange re-renders the toggled card surgically');
+    assert.ok(changeBody.indexOf('renderToplists()') === -1,
+        'onColumnsChange no longer calls the full renderToplists()');
+    var rerenderIdx = src.indexOf('function rerenderToplistTable');
+    assert.ok(rerenderIdx !== -1, 'rerenderToplistTable exists');
+    assert.ok(src.indexOf('wireToplistTable(tid, false)', rerenderIdx) !== -1,
+        'the surgical re-render re-wires the toggled card');
+    assert.ok(src.indexOf('{ columns: spec.columns, defaultSort: spec.defaultSort }', wireTableIdx) !== -1,
+        'the reduced re-wire carries no picker opt');
+    // The toggled card's table re-renders from the spec toplistCard
+    // recorded — bare table, no picker, no wrapClass (the drilldown's
+    // bare-table rule).
+    assert.ok(src.indexOf('ariaLabel: spec.ariaLabel', rerenderIdx) !== -1,
+        'the surgical render is a bare table from the recorded spec');
+    // The picker's document-level outside-click listener outlives the
+    // innerHTML replacement — initial wirings are tracked and destroyed
+    // via destroyWires (the top3Wire/drilldownWires rule, now a shared
+    // helper): it must DELETE keys, not null them. A card absent from
+    // the last render leaves its key null (nothing re-wires it), and
+    // Object.keys() still returns null-valued keys — an unguarded
+    // destroy() on a stale null throws mid-render, freezing the page
+    // after the buttons/URL already updated (the program-switch crash).
+    // The surgical re-wire tracks nothing (its listener dies with the
+    // table element it replaces).
+    assert.ok(src.indexOf('destroyWires(toplistWires);') !== -1,
+        'renderToplists tears down the tracked toplist picker wirings via destroyWires');
+    assert.ok(src.indexOf('destroyWires(drilldownWires);') !== -1,
+        'renderDrilldown tears down its wirings via destroyWires too');
+    assert.ok(src.indexOf('toplistWires[tid] = wire;') !== -1,
+        'initial wires are tracked for destroy; surgical re-wires are not');
+    assert.ok(src.indexOf('drilldownWires[wid].destroy();') === -1 && src.indexOf('toplistWires[wid].destroy();') === -1,
+        'no raw map destroy loops remain (the null-key crash shape)');
 })();
 
 console.log('club-stats.test.js: all tests passed');
