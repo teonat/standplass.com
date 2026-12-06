@@ -94,6 +94,17 @@ def sim_entry(season, cls, pct):
             'class': cls, 'pct': pct}
 
 
+def sim_registration(season, cls):
+    """A placeholder-row registration in one ladder øvelse — the
+    {season, class} projection build_persons_artifact feeds
+    infer_current_class for a DNS/DNF row's submitted class (owner
+    ruling 2026-12-06, round 3): the register does not accept an
+    entry below the shooter's held class, so the registration's
+    class is a report — but with no result behind it, never
+    participation."""
+    return {'season': season, 'class': cls, 'registration': True}
+
+
 def sim_score_entry(season, cls, score, pct):
     """sim_entry plus the score a bane ladder row carries — bane krav
     are absolute points (tabell 5), so the score basis is what the
@@ -372,6 +383,26 @@ class IterEntriesTest(unittest.TestCase):
         self.assertFalse(any(e['score'] is not None and e['score'] <= 0
                              for e in entries),
                          'no non-positive score survives the walk')
+
+    def test_placeholders_included_on_demand(self):
+        # include_placeholders=True (owner ruling 2026-12-06, round
+        # 3: the submitted class on a placeholder row feeds the
+        # startkort) surfaces the non-result rows marked
+        # 'placeholder': True — the default walk keeps dropping them,
+        # and real rows never carry the flag.
+        included = list(iter_entries(self.root, self.alias_map,
+                                     include_placeholders=True))
+        self.assertEqual(len(included), 5)
+        marked = [e for e in included if e.get('placeholder')]
+        self.assertEqual(
+            sorted((e['personId'], e['score']) for e in marked),
+            [('new', -5.0), ('plain', 0.0)])
+        for entry in marked:
+            self.assertEqual(entry['discipline'], '25m grovpistol')
+            self.assertTrue(entry['klassefoerende'])
+        for entry in included:
+            if not entry.get('placeholder'):
+                self.assertNotIn('placeholder', entry)
 
 
 class DedupeEntriesTest(unittest.TestCase):
@@ -822,6 +853,63 @@ class InferCurrentClassTest(unittest.TestCase):
             infer_current_class([sim_entry(2023, 'C', 60.0),
                                  sim_entry(2026, 'B', 80.0)], 2026),
             {'klasse': 'B', 'sesong': 2026})
+
+    def test_registration_only_seeds_the_class(self):
+        # Owner ruling 2026-12-06, round 3: the class submitted on a
+        # placeholder row (a DNS/DNF that never fired) is a real
+        # indication — the register does not accept entries below
+        # the held class. An øvelse with nothing but one
+        # registration reports that class; with no result behind it
+        # there is no nedrykk and no D expiry (inactivity never
+        # demotes).
+        self.assertEqual(
+            infer_current_class([sim_registration(2025, 'A')], 2026),
+            {'klasse': 'A', 'sesong': 2025})
+
+    def test_registration_only_season_never_demotes(self):
+        # Held A; a later season carries only a stray D registration
+        # — the D floor drops the report, and with no results that
+        # season there is nothing to demote on.
+        entries = [sim_entry(2023, 'A', 98.0),
+                   sim_registration(2024, 'D')]
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'A', 'sesong': 2024})
+
+    def test_registration_moves_held_like_any_report(self):
+        # A later registration is the season's report like a start
+        # would be (lowest reported class, up or down): an official
+        # promotion or demotion from results outside this dataset
+        # surfaces through the next registration too.
+        up = [sim_entry(2023, 'C', 60.0),
+              sim_registration(2025, 'A')]
+        self.assertEqual(infer_current_class(up, 2026),
+                         {'klasse': 'A', 'sesong': 2025})
+        down = [sim_entry(2023, 'A', 98.0),
+                sim_registration(2025, 'B')]
+        self.assertEqual(infer_current_class(down, 2026),
+                         {'klasse': 'B', 'sesong': 2025})
+
+    def test_registration_joins_the_season_lowest(self):
+        # Same-season starts and registrations pool into one report
+        # set and the lowest class wins (a higher registration is
+        # an opt-up reading high; a lower one cannot exist below
+        # held and is therefore the truth). In-progress season: no
+        # transition either way.
+        lower = [sim_entry(2025, 'B', 90.0),
+                 sim_registration(2025, 'C')]
+        self.assertEqual(infer_current_class(lower, 2025),
+                         {'klasse': 'C', 'sesong': 2025})
+        higher = [sim_entry(2025, 'B', 90.0),
+                  sim_registration(2025, 'A')]
+        self.assertEqual(infer_current_class(higher, 2025),
+                         {'klasse': 'B', 'sesong': 2025})
+
+    def test_registration_does_not_expire_d(self):
+        # D expires with participation; a registration-only season
+        # is not participation, so a lone D registration stays D.
+        self.assertEqual(
+            infer_current_class([sim_registration(2024, 'D')], 2026),
+            {'klasse': 'D', 'sesong': 2024})
 
     def test_bane_krav_in_points(self):
         # Tabell 5 2026, 25m finpistol: A 570 / B 540 in absolute
@@ -1844,6 +1932,52 @@ class BuildPersonsArtifactTest(unittest.TestCase):
                                                  'sesong': 2024}})
         self.assertEqual(artifact['personer']['pb3']['kf'], {})
 
+    def test_registrations_feed_kf_only(self):
+        # Placeholder-row registrations (owner ruling 2026-12-06,
+        # round 3) feed the startkort through the same
+        # comp-validity gate as starts — and nothing else: no
+        # starter, no win, no PB, no club appearance, no person
+        # entry unless the kf itself creates one.
+        registrations = [
+            # pz registered Finfelt B in a valid comp (kf26, 2026)
+            # but never fired — the øvelse still lands on the
+            # startkort, seeded by the registration.
+            {'personId': 'pz', 'discipline': 'Finfelt', 'class': 'B',
+             'season': 2026, 'compId': 'kf26'},
+            # An invalid comp's registration (kfbad is
+            # False-flagged) never reaches the simulation.
+            {'personId': 'pz2', 'discipline': 'Finfelt', 'class': 'A',
+             'season': 2026, 'compId': 'kfbad'},
+            # A non-ladder class on a placeholder row (an age class
+            # like V55) is not a class report.
+            {'personId': 'pv', 'discipline': 'Finfelt',
+             'class': 'V55', 'season': 2026, 'compId': 'kf26'},
+            # A registration in an untracked øvelse (no ladder)
+            # never lands anywhere.
+            {'personId': 'pu', 'discipline': 'Magnumfelt 1',
+             'class': 'B', 'season': 2026, 'compId': 'of1'},
+        ]
+        artifact = build_persons_artifact(
+            self.entries, self.comps, self.bands, self.mestere_rows,
+            self.today, registrations=registrations)
+        self.assertEqual(artifact['personer']['pz'], {
+            'w12': {'starter': 0, 'seiere': 0},
+            'tot': {'starter': 0, 'seiere': 0},
+            'pb': {},
+            'kf': {'Finfelt': {'klasse': 'B', 'sesong': 2026}},
+            'klubber': [],
+            'medaljer': {'gull': {'nm': 0, 'km': 0, 'dm': 0},
+                         'solv': {'nm': 0, 'km': 0, 'dm': 0},
+                         'bronse': {'nm': 0, 'km': 0, 'dm': 0}},
+        })
+        for absent in ('pz2', 'pv', 'pu'):
+            self.assertNotIn(absent, artifact['personer'])
+        # pa's activity and kf are untouched by the registrations.
+        self.assertEqual(artifact['personer']['pa']['tot']['starter'],
+                         10)
+        self.assertEqual(artifact['personer']['pa']['kf'],
+                         {'Finfelt': {'klasse': 'A', 'sesong': 2026}})
+
     def test_utfall_counts_land_on_person_entries(self):
         # Individual DNS/DNF/DSQ counts since 2021 (owner ruling
         # 2026-12-06: individual only — a lag status is somebody
@@ -1949,6 +2083,13 @@ class MainTest(unittest.TestCase):
                     {'personId': 'p2', 'name': 'Kari Nordmann',
                      'club': 'Klub B', 'discipline': '',
                      'class': 'A', 'position': 1, 'score': 10.0},
+                    # A score-0 placeholder row (a DNS): never
+                    # activity, but its submitted class feeds the
+                    # startkort end to end (owner ruling 2026-12-06,
+                    # round 3).
+                    {'personId': 'p3', 'name': 'Pia Nordmann',
+                     'club': 'Klub C', 'discipline': 'Finfelt',
+                     'class': 'C', 'position': 1, 'score': 0.0},
                 ],
             }]}, f)
         # Non-ASCII names prove ensure_ascii=False round-trips raw.
@@ -2034,7 +2175,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(set(artifacts['klubber.json']['klubber']),
                          {'Klub A', 'Klub B', 'Klub Æ'})
         self.assertEqual(set(artifacts['personer.json']['personer']),
-                         {'new', 'p2'})
+                         {'new', 'p2', 'p3'})
+        # Registrations end to end: p3's only row is a score-0 DNS
+        # in klasse C — no start anywhere, no club, no PB, but the
+        # startkort seeds Finfelt C from the registration, and the
+        # øvelse's comp stays valid (p3's 0 never moves the best).
+        self.assertEqual(
+            artifacts['personer.json']['personer']['p3'],
+            {'w12': {'starter': 0, 'seiere': 0},
+             'tot': {'starter': 0, 'seiere': 0},
+             'pb': {},
+             'kf': {'Finfelt': {'klasse': 'C', 'sesong': 2026}},
+             'klubber': [],
+             'medaljer': {'gull': {'nm': 0, 'km': 0, 'dm': 0},
+                          'solv': {'nm': 0, 'km': 0, 'dm': 0},
+                          'bronse': {'nm': 0, 'km': 0, 'dm': 0}}})
         # Utfall end to end: the aliased id's individual DNS lands
         # under the canonical id; p2's lag-only DSQ never does.
         self.assertEqual(

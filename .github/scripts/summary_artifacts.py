@@ -222,7 +222,7 @@ def canonical(alias_map, pid):
     return alias_map.get(pid, pid)
 
 
-def iter_entries(data_dir, alias_map):
+def iter_entries(data_dir, alias_map, include_placeholders=False):
     """Yield one flat entry per result row in
     {data_dir}/{felt,bane}/YYYY.json (year files only — mestere-*,
     utfall-* and birthyears.json are never walked).
@@ -231,12 +231,21 @@ def iter_entries(data_dir, alias_map):
     system submits score-0 placeholder rows for non-results (a DNS
     or DNF that also lives in the utfall sidecars — 87% of them
     correlate with a utfall entry for the same person+comp), and a
-    placeholder is not activity — no start, no win, no class, no PB
-    anywhere in the artifacts (the comp-level convention "best ≤ 0
-    is invalid" applied per row; the utfall/Skammekroken side and
-    the Sammendrag utfall line carry the status itself). A row with
-    no score at all passes through — the year files always carry a
-    numeric score, and None marks test fixtures' don't-care rows.
+    placeholder is not activity — no start, no win, no PB anywhere
+    in the artifacts (the comp-level convention "best ≤ 0 is
+    invalid" applied per row; the utfall/Skammekroken side and the
+    Sammendrag utfall line carry the status itself; the row's
+    submitted class alone survives, as a startkort registration). A
+    row with no score at all passes through — the year files always
+    carry a numeric score, and None marks test fixtures' don't-care
+    rows.
+
+    Callers that need the registration classes (owner ruling
+    2026-12-06, round 3: the submitted class on a placeholder row is
+    a real class indication — the register does not accept entries
+    below the held class) pass include_placeholders=True to surface
+    those rows marked 'placeholder': True. They are never activity;
+    only the startkort's registration feed consumes them.
 
     Each entry: {personId (canonical), name, club, discipline, class,
     position, score, date 'YYYY-MM-DD', season int, branch
@@ -263,11 +272,14 @@ def iter_entries(data_dir, alias_map):
                     comp.get('applicableForClassification'))
                 for row in comp.get('results') or []:
                     score = row.get('score')
-                    if score is not None and score <= 0:
+                    placeholder = score is not None and score <= 0
+                    if placeholder and not include_placeholders:
                         # Placeholder row (a DNS/DNF that also lives
-                        # in the utfall sidecars) — not a result.
+                        # in the utfall sidecars) — not a result;
+                        # surfaced marked only for the startkort's
+                        # registration feed.
                         continue
-                    yield {
+                    entry = {
                         'personId': canonical(alias_map,
                                               row.get('personId')),
                         'name': row.get('name'),
@@ -275,7 +287,7 @@ def iter_entries(data_dir, alias_map):
                         'discipline': row.get('discipline'),
                         'class': row.get('class'),
                         'position': row.get('position'),
-                        'score': row.get('score'),
+                        'score': score,
                         'date': date,
                         'season': season,
                         'branch': branch,
@@ -283,6 +295,9 @@ def iter_entries(data_dir, alias_map):
                         'compTitle': comp_title,
                         'klassefoerende': klassefoerende,
                     }
+                    if placeholder:
+                        entry['placeholder'] = True
+                    yield entry
 
 
 def dedupe_entries(entries):
@@ -455,6 +470,17 @@ def infer_current_class(entries, current_season, krav=None,
       down (an opt-up reads high only when every start that season
       opted up; an official promotion from results outside this
       dataset surfaces through the next season's starts).
+    - Registrations are reports too (owner ruling 2026-12-06, round
+      3): the register does not accept an entry below the shooter's
+      held class, so the class submitted on a placeholder row (a
+      DNS/DNF that never produced a result) is a real class
+      indication. Rows marked 'registration': True join the
+      per-season reported classes exactly like starts — lowest
+      wins, the stray-D floor applies — but they are never
+      participation: a registration-only season applies no krav
+      transition (no opprykk, no nedrykk, no D expiry — inactivity
+      never demotes), and it never counts as a start, win, PB or
+      club appearance anywhere else.
     - The stray-D floor: D is only open to shooters who never
       started above it (§2.4.2.1 — D expires with participation), so
       a D start after any other ladder class is bad submitted data,
@@ -472,9 +498,9 @@ def infer_current_class(entries, current_season, krav=None,
       A season without participation leaves held unchanged
       (inactivity never demotes).
 
-    'sesong' is the season of the last entry handed in (any class);
-    the returned klasse is the class held after the last completed
-    season."""
+    'sesong' is the season of the last entry handed in (any class;
+    a registration is a sighting too); the returned klasse is the
+    class held after the last completed season."""
     krav = LADDER_KRAV if krav is None else krav
     rows = list(entries)
     if not any(_is_ladder_class(row) for row in rows):
@@ -505,15 +531,21 @@ def infer_current_class(entries, current_season, krav=None,
             results = [row[basis] for row in season_rows
                        if row.get(basis) is not None]
             best = max(results, default=None)
-            if best is not None and best >= krav['A']:
-                held = 'A'
-            elif best is not None and best >= krav['B']:
-                held = 'B'
-            elif held in ('A', 'B'):
-                held = SKILL_CLASSES[SKILL_CLASSES.index(held) + 1]
-            elif held == 'D':
-                held = 'C'
-            # held 'C' is the nedrykk floor — stays C.
+            if best is not None:
+                # Participation that season — the krav transitions
+                # apply. A registration-only season has no results:
+                # a report, never participation, so no transition
+                # (inactivity never demotes; D expires with
+                # participation only).
+                if best >= krav['A']:
+                    held = 'A'
+                elif best >= krav['B']:
+                    held = 'B'
+                elif held in ('A', 'B'):
+                    held = SKILL_CLASSES[SKILL_CLASSES.index(held) + 1]
+                elif held == 'D':
+                    held = 'C'
+                # held 'C' is the nedrykk floor — stays C.
 
     return {'klasse': held,
             'sesong': max(row['season'] for row in rows)}
@@ -931,7 +963,7 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
 
 
 def build_persons_artifact(entries, comps, bands, mestere_rows, today,
-                           utfall_counts=None):
+                           utfall_counts=None, registrations=None):
     """Assemble the personer.json payload: {'generatedAt', 'vindu',
     'personer': {canonical personId: entry}}.
 
@@ -942,7 +974,11 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today,
     canonical personId. today — a datetime.date: w12 stats live in
     window_bounds(today) and kf's in-progress season is today.year.
     utfall_counts — count_utfall output (individual DNS/DNF/DSQ
-    counts since 2021), or None.
+    counts since 2021), or None. registrations — the placeholder
+    rows from iter_entries(..., include_placeholders=True): their
+    submitted classes feed kf as reports through the same
+    comp-validity gate as starts (owner ruling 2026-12-06, round 3),
+    and nothing else — or None.
 
     Person entry: {'w12': {'starter', 'seiere'}, 'tot': same, 'pb':
     {'<pb discipline>': {'score', 'aar'}}, 'kf': {'<ladder
@@ -1013,20 +1049,40 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today,
     # kf — the shooter's class-tracked øvelse rows (felt ladders on
     # the pct basis, bane ladders on points) from valid comps only,
     # simulated with today's year as the in-progress season.
+    # Placeholder-row registrations join as class reports through
+    # the same comp-validity gate (owner ruling 2026-12-06, round
+    # 3): the register does not accept an entry below the held
+    # class, so a registration's class is an indication — never a
+    # start, a result or any other activity.
     current_season = today.year
     ladder_rows = {}
+    valid_comp_keys = set()
     for comp in comps:
         tracked = LADDER_KRAV_TABLE.get(comp['discipline'])
         if tracked is None:
             continue
         if not comp_is_valid(comp, bands):
             continue
+        valid_comp_keys.add((comp['compId'], comp['discipline']))
         for row in comp['rows']:
             if not row['personId']:
                 continue
             ladder_rows.setdefault(
                 (row['personId'], comp['discipline']),
                 []).append(row)
+    for reg in registrations or []:
+        if not reg.get('personId'):
+            continue
+        if ((reg['compId'], reg['discipline'])
+                not in valid_comp_keys):
+            continue
+        if reg.get('class') not in SKILL_CLASSES:
+            continue
+        ladder_rows.setdefault(
+            (reg['personId'], reg['discipline']),
+            []).append({'season': reg['season'],
+                        'class': reg['class'],
+                        'registration': True})
     for (person_id, discipline), rows in ladder_rows.items():
         krav, basis = LADDER_KRAV_TABLE[discipline]
         current = infer_current_class(rows, current_season,
@@ -1104,9 +1160,16 @@ def main(argv=None):
         os.path.join(args.data_dir, 'person-aliases.json'))
     # One distinct row per result identity — a comp listed in both
     # branch files (and rows duplicated inside one file) must count
-    # once everywhere downstream.
-    entries = list(dedupe_entries(
-        iter_entries(args.data_dir, alias_map)))
+    # once everywhere downstream. The placeholder rows (score-0
+    # DNS/DNF registrations) ride the same walk and dedupe, marked:
+    # never activity, but their submitted classes feed the startkort
+    # (owner ruling 2026-12-06, round 3).
+    all_rows = list(dedupe_entries(
+        iter_entries(args.data_dir, alias_map,
+                     include_placeholders=True)))
+    entries = [row for row in all_rows if not row.get('placeholder')]
+    registrations = [row for row in all_rows
+                      if row.get('placeholder')]
     comps = group_by_comp(entries)
     bands = derive_plausibility_bands(comps)
     attach_pct(comps)
@@ -1123,7 +1186,8 @@ def main(argv=None):
     persons = build_persons_artifact(entries, comps, bands,
                                       mestere_rows, today,
                                       count_utfall(args.data_dir,
-                                                   alias_map))
+                                                   alias_map),
+                                      registrations=registrations)
 
     os.makedirs(out_dir, exist_ok=True)
     sizes = {}
