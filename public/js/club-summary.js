@@ -49,21 +49,27 @@ var StandplassClubSummary = (function () {
 
     // The artifact writes 'solv' (ASCII key); display is Norwegian.
     var MEDAL_KINDS = [
-        { key: 'gull', label: 'gull', cls: 'medal--gold' },
-        { key: 'solv', label: 'sølv', cls: 'medal--silver' },
-        { key: 'bronse', label: 'bronse', cls: 'medal--bronze' }
+        { key: 'gull', label: 'Gull', cls: 'club-summary-medal-box--gull' },
+        { key: 'solv', label: 'Sølv', cls: 'club-summary-medal-box--solv' },
+        { key: 'bronse', label: 'Bronse', cls: 'club-summary-medal-box--bronse' }
     ];
     var MEDAL_SCOPES = [
         { key: 'nm', label: 'NM' },
-        { key: 'dm', label: 'DM' },
-        { key: 'km', label: 'KM' }
+        { key: 'km', label: 'KM' },
+        { key: 'dm', label: 'DM' }
     ];
 
     // ── Shared pieces ────────────────────────────────────────────
 
+    function metalTotal(scopes) {
+        scopes = scopes || {};
+        return num(scopes.nm) + num(scopes.km) + num(scopes.dm);
+    }
     function medalTotal(medaljer) {
         medaljer = medaljer || {};
-        return num(medaljer.gull) + num(medaljer.solv) + num(medaljer.bronse);
+        return MEDAL_KINDS.reduce(function (sum, k) {
+            return sum + metalTotal(medaljer[k.key]);
+        }, 0);
     }
 
     // One summary card: big value with its window stated on the card,
@@ -91,47 +97,49 @@ var StandplassClubSummary = (function () {
     // compact grid: header row individuelt | lag, one row per scope,
     // zero cells render –, scopes with no medals at all omitted.
     // Omitted entirely when gull+sølv+bronse = 0.
+    // The medals section: "Mesterskapsmedaljer · siden 2021" over four
+    // boxes — Totalt, then one per metal, each tinted with the
+    // metal's colour — every box carrying its count and its
+    // NM/KM/DM split (zero scopes omitted from the line; the Totalt
+    // box's line carries the scope totals across metals). Omitted
+    // entirely when the grand total is zero. No branch split: the
+    // summary states what was won, not in which program (and luft
+    // joins the data later without this section ever growing a
+    // column).
+    function scopesLine(scopes) {
+        return MEDAL_SCOPES.filter(function (s) {
+            return num(scopes[s.key]) > 0;
+        }).map(function (s) {
+            return s.label + ' ' + num(scopes[s.key]);
+        }).join(' · ');
+    }
+    function medalBoxHtml(label, count, line, cls) {
+        return '<div class="club-summary-medal-box' + (cls ? ' ' + cls : '') + '">'
+            + '<span class="club-summary-medal-box-value">' + esc(count) + '</span>'
+            + '<span class="club-summary-medal-box-label">' + esc(label) + '</span>'
+            + (line ? '<span class="club-summary-medal-box-scopes">' + esc(line) + '</span>' : '')
+            + '</div>';
+    }
     function medalsSectionHtml(medaljer) {
         medaljer = medaljer || {};
         var total = medalTotal(medaljer);
         if (total <= 0) { return ''; }
-        var chips = MEDAL_KINDS.filter(function (k) {
-            return num(medaljer[k.key]) > 0;
-        }).map(function (k) {
-            return '<span class="club-summary-medal-chip"><span class="medal ' + k.cls + '">'
-                + esc(num(medaljer[k.key])) + '</span>' + esc(k.label) + '</span>';
-        }).join('');
-        var branchTotal = num(medaljer.felt) + num(medaljer.bane);
-        var scopes = MEDAL_SCOPES.filter(function (s) {
-            var sc = medaljer[s.key] || {};
-            return num(sc.i) > 0 || num(sc.l) > 0;
+        var scopeTotals = { nm: 0, km: 0, dm: 0 };
+        MEDAL_KINDS.forEach(function (k) {
+            MEDAL_SCOPES.forEach(function (s) {
+                scopeTotals[s.key] += num((medaljer[k.key] || {})[s.key]);
+            });
         });
         return '<div class="club-summary-medals">'
-            + '<p class="club-summary-medals-lead">'
-            + esc(total + ' ' + (total === 1 ? 'medalje' : 'medaljer') + ' ' + SINCE_LABEL) + '</p>'
-            + (branchTotal > 0
-                ? '<p class="club-summary-medals-branch">'
-                    + esc('Felt ' + num(medaljer.felt) + ' · Bane ' + num(medaljer.bane)) + '</p>'
-                : '')
-            + '<div class="club-summary-medal-chips">' + chips + '</div>'
-            + (scopes.length ? medalsGridHtml(medaljer, scopes) : '')
+            + '<h3 class="club-summary-medals-title">Mesterskapsmedaljer · ' + SINCE_LABEL + '</h3>'
+            + '<div class="club-summary-medal-boxes">'
+            + medalBoxHtml('Totalt', total, scopesLine(scopeTotals))
+            + MEDAL_KINDS.map(function (k) {
+                return medalBoxHtml(k.label, metalTotal(medaljer[k.key]),
+                    scopesLine(medaljer[k.key]), k.cls);
+            }).join('')
+            + '</div>'
             + '</div>';
-    }
-
-    // The medals breakdown grid: one row per scope with a medal, zero
-    // parts rendered as – (a zero is an honest "none this way", not a
-    // gap in the row).
-    function medalsGridHtml(medaljer, scopes) {
-        function cell(v) { return num(v) > 0 ? num(v) : '–'; }
-        return '<table class="club-summary-medals-grid">'
-            + '<thead><tr><th scope="col"></th>'
-            + '<th scope="col">individuelt</th><th scope="col">lag</th></tr></thead>'
-            + '<tbody>' + scopes.map(function (s) {
-                var sc = medaljer[s.key] || {};
-                return '<tr><th scope="row">' + esc(s.label) + '</th>'
-                    + '<td>' + esc(cell(sc.i)) + '</td><td>' + esc(cell(sc.l)) + '</td></tr>';
-            }).join('') + '</tbody>'
-            + '</table>';
     }
 
     // aar: { '2021': { felt: n, bane: n }, ... } → the two-series

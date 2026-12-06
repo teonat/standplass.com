@@ -29,11 +29,9 @@ var clubEntry = {
         '2022': { felt: 3, bane: 3 }
     },
     medaljer: {
-        gull: 3, solv: 2, bronse: 1,
-        felt: 4, bane: 2,
-        nm: { i: 2, l: 1 },
-        dm: { i: 1, l: 0 },
-        km: { i: 0, l: 2 }
+        gull: { nm: 2, km: 1, dm: 0 },
+        solv: { nm: 0, km: 1, dm: 1 },
+        bronse: { nm: 1, km: 0, dm: 0 }
     },
     topp3aktive: [
         { navn: 'Ola Nordmann', starter: 12 },
@@ -63,10 +61,9 @@ var personEntry = {
     },
     klubber: ['Nordre Follo Skytterklubb', 'Tidligere Klubb'],
     medaljer: {
-        gull: 2, solv: 1, bronse: 1,
-        nm: { i: 2, l: 0 },
-        dm: { i: 0, l: 1 },
-        km: { i: 1, l: 0 }
+        gull: { nm: 2, km: 0, dm: 0 },
+        solv: { nm: 0, km: 0, dm: 1 },
+        bronse: { nm: 0, km: 1, dm: 0 }
     }
 };
 
@@ -103,43 +100,44 @@ var v1Html = Summary.clubSummaryMarkup('Gammel Klubb', v1Entry);
 assert.ok(v1Html.indexOf('<span class="club-summary-card-value">0</span>') !== -1,
     'missing arrangert reads as 0 (num convention)');
 
-// Medals section: lead total with the felt/bane branch split,
-// gull/sølv/bronse chips, scope breakdown as a compact grid.
+// Medals section: "Mesterskapsmedaljer · siden 2021" over four boxes —
+// Totalt plus one tinted box per metal, each carrying its count and
+// its NM/KM/DM split (zero scopes omitted from the line).
 assert.ok(clubHtml.indexOf('club-summary-medals') !== -1, 'medals section present when medals exist');
-assert.ok(clubHtml.indexOf('>6 medaljer siden 2021<') !== -1, 'medals lead total (3+2+1)');
-assert.ok(clubHtml.indexOf('club-summary-medals-branch') !== -1, 'branch split renders as its own muted element');
-assert.ok(clubHtml.indexOf('Felt 4 · Bane 2') !== -1, 'branch split: felt + bane = gull + sølv + bronse');
-assert.ok(clubHtml.indexOf('medal medal--gold">3<') !== -1, 'gull chip count');
-assert.ok(clubHtml.indexOf('medal medal--silver">2<') !== -1, 'sølv chip count');
-assert.ok(clubHtml.indexOf('medal medal--bronze">1<') !== -1, 'bronse chip count');
-// The NM/DM/KM individuelt/lag breakdown: compact grid with a header row
-// and one row per scope; zero parts render –, zero scopes are omitted.
-assert.ok(clubHtml.indexOf('club-summary-medals-grid') !== -1, 'breakdown renders as the compact grid');
-assert.ok(clubHtml.indexOf('<th scope="col">individuelt</th><th scope="col">lag</th>') !== -1,
-    'grid header row: individuelt | lag');
-assert.ok(clubHtml.indexOf('<tr><th scope="row">NM</th><td>2</td><td>1</td></tr>') !== -1, 'NM grid row');
-assert.ok(clubHtml.indexOf('<tr><th scope="row">DM</th><td>1</td><td>–</td></tr>') !== -1,
-    'DM grid row: zero lag part renders –');
-assert.ok(clubHtml.indexOf('<tr><th scope="row">KM</th><td>–</td><td>2</td></tr>') !== -1,
-    'KM grid row: zero individuelt part renders –');
-assert.ok(clubHtml.indexOf('NM: 2 individuelt, 1 lag · DM: 1 individuelt · KM: 2 lag') === -1,
-    'the old long single-line breakdown is gone');
-// A v1-shaped medaljer (no felt/bane keys) omits the branch split
-// instead of printing "Felt 0 · Bane 0".
-var v1Medals = copy(clubEntry);
-delete v1Medals.medaljer.felt;
-delete v1Medals.medaljer.bane;
-var v1MedalsHtml = Summary.clubSummaryMarkup('Gammel Klubb', v1Medals);
-assert.ok(v1MedalsHtml.indexOf('club-summary-medals-branch') === -1,
-    'missing felt/bane keys omit the branch split');
-// Medaljer without any NM/DM/KM counts omit the grid entirely.
-var noScopes = copy(clubEntry);
-noScopes.medaljer.nm = { i: 0, l: 0 };
-noScopes.medaljer.dm = { i: 0, l: 0 };
-noScopes.medaljer.km = { i: 0, l: 0 };
-var noScopesHtml = Summary.clubSummaryMarkup('Null MK', noScopes);
-assert.ok(noScopesHtml.indexOf('club-summary-medals-grid') === -1,
-    'all-zero scopes omit the breakdown grid');
+assert.ok(clubHtml.indexOf('>Mesterskapsmedaljer · siden 2021</h3>') !== -1,
+    'section title names mesterskapsmedaljer and its window');
+assert.ok(clubHtml.indexOf('club-summary-medal-boxes') !== -1, 'the four boxes share one grid');
+// Totalt: grand total 3+2+1, scope totals summed across metals
+// (nm 2+1, km 1+1, dm 1).
+assert.ok(clubHtml.indexOf('<span class="club-summary-medal-box-value">6</span>') !== -1,
+    'Totalt box count (3+2+1)');
+assert.ok(clubHtml.indexOf('NM 3 · KM 2 · DM 1') !== -1, 'Totalt box scope totals across metals');
+// Gull: 3, NM 2 + KM 1 (dm 0 omitted from the line).
+assert.ok(clubHtml.indexOf('club-summary-medal-box--gull') !== -1, 'gull box carries its tint class');
+assert.ok(clubHtml.indexOf('club-summary-medal-box--gull"><span class="club-summary-medal-box-value">3</span><span class="club-summary-medal-box-label">Gull</span><span class="club-summary-medal-box-scopes">NM 2 · KM 1</span>') !== -1,
+    'gull box: count 3, scopes NM 2 · KM 1, zero dm omitted');
+// Sølv: 2, KM 1 + DM 1 (nm 0 omitted).
+assert.ok(clubHtml.indexOf('club-summary-medal-box--solv"><span class="club-summary-medal-box-value">2</span><span class="club-summary-medal-box-label">Sølv</span><span class="club-summary-medal-box-scopes">KM 1 · DM 1</span>') !== -1,
+    'sølv box: count 2, scopes KM 1 · DM 1, zero nm omitted');
+// Bronse: 1, NM 1 only.
+assert.ok(clubHtml.indexOf('club-summary-medal-box--bronse"><span class="club-summary-medal-box-value">1</span><span class="club-summary-medal-box-label">Bronse</span><span class="club-summary-medal-box-scopes">NM 1</span>') !== -1,
+    'bronse box: count 1, scopes NM 1 only');
+// The round-1 shapes are gone: no lead line, no chips, no grid table,
+// no branch split.
+assert.ok(clubHtml.indexOf('medaljer siden 2021') === -1, 'the old lead line is gone');
+assert.ok(clubHtml.indexOf('club-summary-medal-chip') === -1, 'the old chips are gone');
+assert.ok(clubHtml.indexOf('club-summary-medals-grid') === -1, 'the old grid table is gone');
+assert.ok(clubHtml.indexOf('Felt ') === -1, 'no branch split anywhere');
+// A club with medals in only one metal still shows all four boxes —
+// a zero box is honest context, and a zero box carries no scopes
+// line (there is nothing to break down).
+var noGold = copy(clubEntry);
+noGold.medaljer = { gull: { nm: 0, km: 0, dm: 0 },
+                    solv: { nm: 0, km: 0, dm: 0 },
+                    bronse: { nm: 1, km: 0, dm: 0 } };
+var noGoldHtml = Summary.clubSummaryMarkup('Bare Bronse', noGold);
+assert.ok(noGoldHtml.indexOf('club-summary-medal-box--gull"><span class="club-summary-medal-box-value">0</span><span class="club-summary-medal-box-label">Gull</span></div>') !== -1,
+    'zero gull box renders with no scopes line');
 
 // Chart slot: a small heading names the metric (the chart shows starter
 // per year), then the multi-series chart renders from the aar map.
@@ -197,9 +195,11 @@ assert.ok(clubHtml.indexOf('>Ida Innvik<') !== -1, 'second siden-2021 name');
 assert.ok(clubHtml.indexOf('href="/klubbstatistikk?klubb=Sortland%20Skytterklubb"') !== -1, 'root-absolute link with the club encoded');
 assert.ok(clubHtml.indexOf('>Se hele klubbstatistikken →</a>') !== -1, 'link text');
 
-// Zero medals: the section is omitted entirely (chips, lead, breakdown).
+// Zero medals: the section is omitted entirely (title, boxes, all).
 var zeroMedals = copy(clubEntry);
-zeroMedals.medaljer = { gull: 0, solv: 0, bronse: 0, nm: { i: 0, l: 0 }, dm: { i: 0, l: 0 }, km: { i: 0, l: 0 } };
+zeroMedals.medaljer = { gull: { nm: 0, km: 0, dm: 0 },
+                         solv: { nm: 0, km: 0, dm: 0 },
+                         bronse: { nm: 0, km: 0, dm: 0 } };
 var zeroMedalsHtml = Summary.clubSummaryMarkup('Null MK', zeroMedals);
 assert.ok(zeroMedalsHtml.indexOf('club-summary-medals') === -1, 'zero-medals club omits the medals section');
 assert.ok(zeroMedalsHtml.indexOf('medalje') === -1, 'no medal wording at all');
