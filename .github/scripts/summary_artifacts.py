@@ -42,12 +42,15 @@ Everything the summary generator builds starts from two ideas:
   rolling 12-month window the w12 stats live in; iter_mestere()
   walks the mestere-*.json sidecars and yields one row per
   individual podium placing and one per team member (the member's
-  personId and club, canonicalized); medal_counts() folds those
-  rows into the gull/sølv/bronse + NM/DM/KM individuelt/lag shape;
+  personId and club, canonicalized, and the podium's teamId shared
+  by every member row); medal_counts() folds those rows into the
+  gull/sølv/bronse + NM/DM/KM individuelt/lag shape;
   build_clubs_artifact() / build_persons_artifact() assemble the
   klubber.json / personer.json payloads (the shapes the club-card
   markup consumes) from the flat entries, the grouped comps, the
-  plausibility bands and the mestere rows.
+  plausibility bands and the mestere rows — at club level a team
+  podium counts once per club (dedupe by teamId), while each member
+  counts the medal on their own person entry per member row.
 """
 
 import datetime
@@ -415,7 +418,12 @@ def iter_mestere(data_dir, alias_map):
     Every personId is canonicalized through the alias map.
 
     Each row: {scope 'nm'|'dm'|'km', lag bool, medal
-    'Gull'|'Sølv'|'Bronse', personId, name, club, year}."""
+    'Gull'|'Sølv'|'Bronse', personId, name, club, year, teamId}.
+    teamId is None on individual rows; on team rows it identifies the
+    podium (compId/section/øvelse/klasse/medal) so every member row
+    of one team carries the same identity — deliberately without the
+    branch or year, because the same championship can be listed in
+    both the felt and the bane file and is still one podium."""
     for branch in ('felt', 'bane'):
         branch_dir = os.path.join(data_dir, branch)
         if not os.path.isdir(branch_dir):
@@ -435,6 +443,13 @@ def iter_mestere(data_dir, alias_map):
                     for group in comp.get(section) or []:
                         for podium in group.get('podium') or []:
                             if lag:
+                                team_id = '/'.join((
+                                    str(comp.get('compId')),
+                                    section,
+                                    str(group.get('ovelse')),
+                                    str(group.get('klasse')),
+                                    str(podium.get('medal')),
+                                ))
                                 members = podium.get('members') or []
                                 for member in members:
                                     yield {
@@ -447,6 +462,7 @@ def iter_mestere(data_dir, alias_map):
                                         'name': member.get('name'),
                                         'club': member.get('club'),
                                         'year': year,
+                                        'teamId': team_id,
                                     }
                             else:
                                 yield {
@@ -459,6 +475,7 @@ def iter_mestere(data_dir, alias_map):
                                     'name': podium.get('name'),
                                     'club': podium.get('club'),
                                     'year': year,
+                                    'teamId': None,
                                 }
 
 
@@ -510,8 +527,13 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
     tot); starter = entries; topp3 = positions 1-3; topp3aktive =
     the club's top w12 shooters by starter count, descending, ties
     alphabetical (navn from the shooter's latest in-window entry).
-    Rows without a club and medal rows without a club never count;
-    a medal-only club still gets an entry, zeroed."""
+    Medal counting at club level: individual rows always count, and
+    team rows dedupe by teamId — one count per team podium per club
+    (a 3-member team gives each member's person entry the medal once
+    per member row, but the club sees the podium once; a mixed-club
+    team counts once for every club involved). Rows without a club
+    and medal rows without a club never count; a medal-only club
+    still gets an entry, zeroed."""
     fra, til = window_bounds(today)
     clubs = {}
     w12_persons = {}   # club -> personId -> {'starter', 'navn', 'date'}
@@ -556,10 +578,19 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
                 person_stats['navn'] = entry['name']
 
     medals_by_club = {}
+    seen_team_ids = set()
     for row in mestere_rows:
-        if not row['club']:
+        club = row['club']
+        if not club:
             continue
-        medals_by_club.setdefault(row['club'], []).append(row)
+        if row['lag'] and row['teamId'] is not None:
+            # One count per team podium per club: the member rows of
+            # one team collapse to a single row in the club's bucket.
+            key = (club, row['teamId'])
+            if key in seen_team_ids:
+                continue
+            seen_team_ids.add(key)
+        medals_by_club.setdefault(club, []).append(row)
     for club, rows in medals_by_club.items():
         stats(club)['medaljer'] = medal_counts(rows)
 
@@ -609,7 +640,9 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
     kf = infer_current_class per ladder øvelse over valid comps only
     (current_season = today.year; øvelser with no ladder-class entry
     are omitted); klubber = clubs with >= 1 entry, newest
-    last-appearance first, ties alphabetical. Entries without a
+    last-appearance first, ties alphabetical. Person-level medals
+    count per member row (the per-podium dedupe is club level only —
+    see build_clubs_artifact). Entries without a
     personId never count; a medal-only person still gets an entry,
     zeroed."""
     fra, til = window_bounds(today)

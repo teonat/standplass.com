@@ -107,11 +107,13 @@ def artifact_entry(personId, date_, season, branch, *, club='Klub A',
     }
 
 
-def medal_row(scope, lag, medal, personId, club, year, name='Skytter'):
-    """One row shaped exactly like iter_mestere yields it."""
+def medal_row(scope, lag, medal, personId, club, year, name='Skytter',
+              teamId=None):
+    """One row shaped exactly like iter_mestere yields it (teamId is
+    None on individual rows; team rows carry the podium identity)."""
     return {'scope': scope, 'lag': lag, 'medal': medal,
             'personId': personId, 'name': name, 'club': club,
-            'year': year}
+            'year': year, 'teamId': teamId}
 
 
 class ClassifyDisciplineTest(unittest.TestCase):
@@ -656,30 +658,64 @@ class IterMestereTest(unittest.TestCase):
     def test_iter_mestere(self):
         rows = list(iter_mestere(self.root, self.alias_map))
         self.assertEqual(rows, [
-            # km individuals — one row each, personId canonicalized.
+            # km individuals — one row each, personId canonicalized,
+            # no team identity.
             {'scope': 'km', 'lag': False, 'medal': 'Gull',
              'personId': 'new', 'name': 'Gullskytter',
-             'club': 'Klub A', 'year': 2024},
+             'club': 'Klub A', 'year': 2024, 'teamId': None},
             {'scope': 'km', 'lag': False, 'medal': 'Sølv',
              'personId': 'p2', 'name': 'Sølvskytter',
-             'club': 'Klub B', 'year': 2024},
+             'club': 'Klub B', 'year': 2024, 'teamId': None},
             # kmLag — one row per member with the member's personId
-            # and club (never the team row's own), lag=True.
+            # and club (never the team row's own), lag=True, and the
+            # podium's team identity shared by every member row.
             {'scope': 'km', 'lag': True, 'medal': 'Bronse',
              'personId': 'new', 'name': 'Lagskytter 1',
-             'club': 'Klub A', 'year': 2024},
+             'club': 'Klub A', 'year': 2024,
+             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse'},
             {'scope': 'km', 'lag': True, 'medal': 'Bronse',
              'personId': 'p3', 'name': 'Lagskytter 2',
-             'club': 'Klub C', 'year': 2024},
+             'club': 'Klub C', 'year': 2024,
+             'teamId': 'km-felt-2024/kmLag/Grovfelt/Lag/Bronse'},
             # nm individual.
             {'scope': 'nm', 'lag': False, 'medal': 'Gull',
              'personId': 'p2', 'name': 'Sølvskytter',
-             'club': 'Klub B', 'year': 2024},
+             'club': 'Klub B', 'year': 2024, 'teamId': None},
             # bane dmLag member.
             {'scope': 'dm', 'lag': True, 'medal': 'Sølv',
              'personId': 'p4', 'name': 'Deltaker',
-             'club': 'Klub D', 'year': 2023},
+             'club': 'Klub D', 'year': 2023,
+             'teamId': 'dm-bane-2023/dmLag/25m finpistol/Lag/Sølv'},
         ])
+
+    def test_team_id_is_stable_across_branch_files(self):
+        # One real championship is listed in both the felt and the
+        # bane mestere file — still one team podium, so teamId must
+        # not include the branch or the year.
+        comp = {'compId': 'shared-comp', 'date': '2022-04-24',
+                'title': 'Hurtig Rev/Mill', 'organizer': 'NSF',
+                'region': 'r', 'distrikt': 'd',
+                'kmLag': [{'ovelse': '25m hurtig revolver',
+                           'klasse': 'Å',
+                           'podium': [{'medal': 'Gull', 'team': 'Laget 1',
+                                       'sum': 900,
+                                       'members': [
+                                           {'name': 'Lagskytter',
+                                            'personId': 'p9',
+                                            'club': 'Klub S',
+                                            'sum': 300}],
+                                       'club': 'Klub S'}]}]}
+        for branch in ('felt', 'bane'):
+            with open(os.path.join(self.root, branch,
+                                   'mestere-2022.json'), 'w',
+                      encoding='utf-8') as f:
+                json.dump({'year': 2022, 'comps': [comp]}, f)
+        rows = [row for row in iter_mestere(self.root, self.alias_map)
+                if row['personId'] == 'p9']
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]['teamId'], rows[1]['teamId'])
+        self.assertEqual(rows[0]['teamId'],
+                         'shared-comp/kmLag/25m hurtig revolver/Å/Gull')
 
     def test_missing_branch_dir_yields_nothing(self):
         self.assertEqual(
@@ -719,14 +755,15 @@ class MedalCountsTest(unittest.TestCase):
 
     def test_kmlag_member_rows_each_count_once(self):
         # A kmLag podium row with 3 members expands to 3 iter_mestere
-        # rows (one per member). medal_counts counts rows, so each
-        # member row adds +1 to the medal colour and +1 to km.l: each
-        # member's own artifact sees km.l 1 from their row, and a club
-        # consuming the same 3 rows sees km.l 3 (the pinned row shape
-        # carries no team identity, so no lossless per-team dedupe
-        # exists — see the build tests).
+        # rows (one per member, sharing the podium's teamId).
+        # medal_counts itself stays a plain row counter — the person
+        # entries consume it per member row (each member sees km.l 1
+        # and solv 1 from their own row); the club-level per-podium
+        # dedupe lives in build_clubs_artifact (see its tests).
         rows = [medal_row('km', True, 'Sølv', 'm%d' % i, 'Klub A', 2026)
                 for i in range(3)]
+        for row in rows:
+            row['teamId'] = 'comp-1/kmLag/Grovfelt/Lag/Sølv'
         self.assertEqual(medal_counts(rows), {
             'gull': 0, 'solv': 3, 'bronse': 0,
             'nm': {'i': 0, 'l': 0},
@@ -777,11 +814,14 @@ class BuildClubsArtifactTest(unittest.TestCase):
             medal_row('km', False, 'Gull', 'pm1', 'Klub B', 2024,
                       name='Gullvinner'),
             medal_row('km', True, 'Sølv', 'pa1', 'Klub A', 2026,
-                      name='Lagskytter 1'),
+                      name='Lagskytter 1',
+                      teamId='km-2026/kmLag/Grovfelt/Lag/Sølv'),
             medal_row('km', True, 'Sølv', 'pa2', 'Klub A', 2026,
-                      name='Lagskytter 2'),
+                      name='Lagskytter 2',
+                      teamId='km-2026/kmLag/Grovfelt/Lag/Sølv'),
             medal_row('km', True, 'Sølv', 'pa3', 'Klub A', 2026,
-                      name='Lagskytter 3'),
+                      name='Lagskytter 3',
+                      teamId='km-2026/kmLag/Grovfelt/Lag/Sølv'),
             medal_row('nm', False, 'Bronse', 'pmed', 'Klub M', 2025,
                       name='Medaljemester'),
         ]
@@ -804,10 +844,12 @@ class BuildClubsArtifactTest(unittest.TestCase):
             'aar': {'2024': {'felt': 0, 'bane': 1},
                     '2025': {'felt': 2, 'bane': 1},
                     '2026': {'felt': 3, 'bane': 0}},
-            'medaljer': {'gull': 0, 'solv': 3, 'bronse': 0,
+            # One team podium — the club counts it once, not once
+            # per member row.
+            'medaljer': {'gull': 0, 'solv': 1, 'bronse': 0,
                          'nm': {'i': 0, 'l': 0},
                          'dm': {'i': 0, 'l': 0},
-                         'km': {'i': 0, 'l': 3}},
+                         'km': {'i': 0, 'l': 1}},
             # p2 leads w12 with 2; p1 and p5 tie on 1 — alphabetical.
             'topp3aktive': [{'navn': 'Britt', 'starter': 2},
                             {'navn': 'Anne', 'starter': 1},
@@ -835,9 +877,50 @@ class BuildClubsArtifactTest(unittest.TestCase):
             'topp3aktive': [],
         })
 
+    def test_team_medals_count_once_per_podium_per_club(self):
+        # Three distinct kmLag gull podiums for Klub T in 2026 — two
+        # in the same comp with different øvelser, one in another
+        # comp with the same øvelse — the club counts 3 team gulls
+        # (each member's own person entry would still count per row).
+        rows = [
+            medal_row('km', True, 'Gull', 't1', 'Klub T', 2026,
+                      teamId='comp-1/kmLag/Grovfelt/Lag/Gull'),
+            medal_row('km', True, 'Gull', 't2', 'Klub T', 2026,
+                      teamId='comp-1/kmLag/Finfelt/Lag/Gull'),
+            medal_row('km', True, 'Gull', 't3', 'Klub T', 2026,
+                      teamId='comp-2/kmLag/Grovfelt/Lag/Gull'),
+        ]
+        artifact = build_clubs_artifact([], [], {}, rows, self.today)
+        self.assertEqual(artifact['klubber']['Klub T']['medaljer'], {
+            'gull': 3, 'solv': 0, 'bronse': 0,
+            'nm': {'i': 0, 'l': 0},
+            'dm': {'i': 0, 'l': 0},
+            'km': {'i': 0, 'l': 3},
+        })
+
+    def test_mixed_club_team_counts_once_per_club(self):
+        # One podium with members from two clubs (2 real teams in
+        # the data are mixed): each club counts the team medal once.
+        rows = [
+            medal_row('km', True, 'Sølv', 't1', 'Klub F', 2026,
+                      teamId='comp/kmLag/Grovfelt/Lag/Sølv'),
+            medal_row('km', True, 'Sølv', 't2', 'Klub G', 2026,
+                      teamId='comp/kmLag/Grovfelt/Lag/Sølv'),
+        ]
+        artifact = build_clubs_artifact([], [], {}, rows, self.today)
+        for club in ('Klub F', 'Klub G'):
+            self.assertEqual(artifact['klubber'][club]['medaljer'], {
+                'gull': 0, 'solv': 1, 'bronse': 0,
+                'nm': {'i': 0, 'l': 0},
+                'dm': {'i': 0, 'l': 0},
+                'km': {'i': 0, 'l': 1},
+            })
+
     def test_medal_rows_without_club_are_skipped(self):
         rows = [medal_row('km', False, 'Gull', 'pm1', '', 2024),
-                medal_row('km', False, 'Gull', 'pm1', None, 2025)]
+                medal_row('km', False, 'Gull', 'pm1', None, 2025),
+                medal_row('km', True, 'Gull', 'pm1', '', 2026,
+                          teamId='c/kmLag/Grovfelt/Lag/Gull')]
         artifact = build_clubs_artifact([], [], {}, rows, self.today)
         self.assertEqual(artifact['klubber'], {})
 
@@ -905,7 +988,21 @@ class BuildPersonsArtifactTest(unittest.TestCase):
         ]
         self.mestere_rows = [
             medal_row('nm', False, 'Gull', 'pa', 'Klub X', 2025),
-            medal_row('km', True, 'Sølv', 'pa', 'Klub X', 2026),
+            medal_row('km', True, 'Sølv', 'pa', 'Klub X', 2026,
+                      teamId='km-2026/kmLag/Grovfelt/Lag/Sølv'),
+            # A 3-member kmLag bronse team from Klub X — every member
+            # is a medal-only person whose own entry still counts the
+            # medal per row (person-level counting is per member
+            # row, only the club level dedupes by podium).
+            medal_row('km', True, 'Bronse', 'pt1', 'Klub X', 2026,
+                      name='Lagskytter 1',
+                      teamId='km-2026/kmLag/Finfelt/Lag/Bronse'),
+            medal_row('km', True, 'Bronse', 'pt2', 'Klub X', 2026,
+                      name='Lagskytter 2',
+                      teamId='km-2026/kmLag/Finfelt/Lag/Bronse'),
+            medal_row('km', True, 'Bronse', 'pt3', 'Klub X', 2026,
+                      name='Lagskytter 3',
+                      teamId='km-2026/kmLag/Finfelt/Lag/Bronse'),
             # A medal-only person with no entries at all.
             medal_row('dm', False, 'Gull', 'pm', 'Klub D', 2023,
                       name='Bare medalje'),
@@ -922,7 +1019,8 @@ class BuildPersonsArtifactTest(unittest.TestCase):
         self.assertEqual(artifact['generatedAt'], '2026-12-06')
         self.assertEqual(artifact['vindu'],
                          {'fra': '2025-12-06', 'til': '2026-12-06'})
-        self.assertEqual(set(artifact['personer']), {'pa', 'px', 'pm'})
+        self.assertEqual(set(artifact['personer']),
+                         {'pa', 'px', 'pm', 'pt1', 'pt2', 'pt3'})
         self.assertEqual(artifact['personer']['pa'], {
             # w12 (2025-12-06..): kf26, kfbad, pb-f3, pb-g2, of1.
             'w12': {'starter': 5, 'seiere': 1},
@@ -944,6 +1042,19 @@ class BuildPersonsArtifactTest(unittest.TestCase):
         # px only ever started Åpen in valid Finfelt comps — no
         # ladder-class entry, so no kf rows at all.
         self.assertEqual(artifact['personer']['px']['kf'], {})
+        # Every member of the 3-strong kmLag bronse team counts the
+        # medal on their own person entry — one row each.
+        self.assertEqual(artifact['personer']['pt1'], {
+            'w12': {'starter': 0, 'seiere': 0},
+            'tot': {'starter': 0, 'seiere': 0},
+            'pb': {},
+            'kf': {},
+            'klubber': [],
+            'medaljer': {'gull': 0, 'solv': 0, 'bronse': 1,
+                         'nm': {'i': 0, 'l': 0},
+                         'dm': {'i': 0, 'l': 0},
+                         'km': {'i': 0, 'l': 1}},
+        })
         # A medal-only person still appears, zeroed, with the medal.
         self.assertEqual(artifact['personer']['pm'], {
             'w12': {'starter': 0, 'seiere': 0},
