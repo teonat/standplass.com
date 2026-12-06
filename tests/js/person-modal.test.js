@@ -414,6 +414,17 @@ var path = require('node:path');
         'styles.css styles the header club line (smaller, muted)');
     assert.ok(css.indexOf('.person-modal-title-wrap') !== -1,
         'styles.css styles the title wrapper');
+    // F1 (gui-check-3): below ~540px the tabs+× side group is wider
+    // than the shell — the pills must wrap as units and the group
+    // must be allowed to shrink (the × keeps the group's top-right),
+    // and the shell clips instead of scrolling when the close button
+    // takes focus on open.
+    assert.ok(css.indexOf('@media (max-width: 540px)') !== -1,
+        'styles.css has the narrow-tabs media query');
+    assert.ok(css.indexOf('.person-modal-tabs .program-btn') !== -1,
+        'the tab pills wrap as units at narrow widths');
+    assert.ok(css.indexOf('overflow: clip') !== -1,
+        'the person-modal shell clips, never scrolls, its overflow');
 })();
 
 // ── select-all normalization (source-scan pin) ──────────────────────

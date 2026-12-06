@@ -1271,6 +1271,13 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     max-height: 88vh;
     max-height: 88dvh;
     overflow: hidden;
+    /* clip over hidden (progressive — browsers without clip keep
+       the hidden line above): hidden boxes are still
+       programmatically scrollable, so focusing the close button on
+       open used to scrollIntoView the shell whenever the header's
+       tabs+× group overflowed it, shifting the whole modal ~100px
+       left (gui-check-3, F1). A clipped box cannot scroll at all. */
+    overflow: clip;
     /* Fixed top offset, growth goes downward -- not margin:auto, which
        vertically centered and re-centered the shell on every content
        height change (see .person-modal's align-items note). */
@@ -1407,6 +1414,35 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     gap: 0.75rem;
     margin-left: auto;
     flex-shrink: 0;
+}
+
+/* Narrow widths (gui-check-3, F1): below ~540px the side group's
+   one-line width (four pills + the ×, ~422px) exceeds the shell's
+   content (~343px at 375px) — flex-shrink: 0 pushed it off the
+   card's right edge, unreachable. The group may now shrink inside
+   the header, the pills wrap as units (content basis — flex: 1's
+   zero basis never breaks a line; two per row at 375px, sharing
+   each row's width), and the × keeps the group's top-right beside
+   the wrapped block — never alone, never scrolled away (the shell
+   clips). The row gap leaves room for the corner beta tags, which
+   ride on the pills' top border. Above the breakpoint nothing
+   shrinks and the rendering is unchanged. */
+@media (max-width: 540px) {
+    .person-modal-header-side {
+        flex-shrink: 1;
+        min-width: 0;
+        max-width: 100%;
+    }
+    .person-modal-tabs {
+        flex: 0 1 auto;
+        min-width: 0;
+        flex-wrap: wrap;
+        row-gap: 0.625rem;
+    }
+    .person-modal-tabs .program-btn {
+        flex: 1 1 auto;
+        white-space: nowrap;
+    }
 }
 
 /* The panels carry no layout display rule of their own, so hidden
