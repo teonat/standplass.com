@@ -568,7 +568,7 @@ var StandplassMesterskapPage = (function () {
                     return StandplassStevnerPage.flattenRows(yearData)
                         .filter(function (r) { return r.personId === personId; })
                         .map(function (r) {
-                            return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class,
+                            return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, club: r.club,
                                 competitionId: r.competitionId,
                                 competitionType: r.competitionType, competition: r.competition,
                                 position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };

@@ -60,6 +60,7 @@ var personEntry = {
         'Finfelt': { klasse: 'A', sesong: NOW_SEASON }
     },
     klubber: ['Nordre Follo Skytterklubb', 'Tidligere Klubb'],
+    utfall: { dns: 2, dnf: 1, dsq: 0 },
     medaljer: {
         gull: { nm: 2, km: 0, dm: 0 },
         solv: { nm: 0, km: 0, dm: 1 },
@@ -291,48 +292,75 @@ assert.deepStrictEqual(emptySeries[1].points, [], 'no bane points');
 
 var personHtml = Summary.personSummaryMarkup(personEntry);
 
-// Cards: Starter, Mesterskapsmedaljer, 1.-plasser — same dual-window
-// grammar (w12 big number + window, since-2021 sub-text); the medal
-// card's only window is "siden 2021".
+// Cards: Starter and 1.-plasser — the medal card is gone (the four
+// Mesterskapsmedaljer boxes below carry medals now, owner QA round 2)
+// — same dual-window grammar (w12 big number + window, since-2021
+// sub-text).
 assert.ok(personHtml.indexOf('<span class="person-summary-card-label">Starter</span>') !== -1, 'card label: Starter');
-assert.ok(personHtml.indexOf('<span class="person-summary-card-label">Mesterskapsmedaljer</span>') !== -1, 'card label: Mesterskapsmedaljer');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-label">1.-plasser</span>') !== -1, 'card label: 1.-plasser');
+assert.ok(personHtml.indexOf('person-summary-card-label">Mesterskapsmedaljer') === -1, 'no medal card — boxes carry medals now');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-value">9</span>') !== -1, 'starter big number is the w12 value');
-assert.ok(personHtml.indexOf('<span class="person-summary-card-value">4</span>') !== -1, 'medal total (2+1+1)');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-value">2</span>') !== -1, 'seiere big number is the w12 value');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-window">siste 12 måneder</span>') !== -1, 'w12 cards state their window');
-assert.ok(personHtml.indexOf('<span class="person-summary-card-window">siden 2021</span>') !== -1, 'medal card states its window');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-sub">siden 2021: 41</span>') !== -1, 'starter sub-text');
 assert.ok(personHtml.indexOf('<span class="person-summary-card-sub">siden 2021: 6</span>') !== -1, 'seiere sub-text');
 
-// Level rows: kf rows carry the season suffix only when the sesong is
-// older than the current season; pb rows always carry their year.
+// Medals: the same four tinted boxes as the club card, prefixed for
+// the modal (Totalt 4 with the scope totals, one box per metal).
+assert.ok(personHtml.indexOf('person-summary-medals-title">Mesterskapsmedaljer · siden 2021') !== -1, 'medals section title');
+assert.ok(personHtml.indexOf('person-summary-medal-boxes') !== -1, 'four boxes in one grid');
+assert.ok(personHtml.indexOf('person-summary-medal-box-value">4</span><span class="person-summary-medal-box-label">Totalt</span><span class="person-summary-medal-box-scopes">NM 2 · KM 1 · DM 1</span>') !== -1, 'Totalt box with scope totals');
+assert.ok(personHtml.indexOf('person-summary-medal-box--gull"><span class="person-summary-medal-box-value">2</span><span class="person-summary-medal-box-label">Gull</span><span class="person-summary-medal-box-scopes">NM 2</span>') !== -1, 'gull box: 2, NM 2 only');
+assert.ok(personHtml.indexOf('person-summary-medal-box--solv"><span class="person-summary-medal-box-value">1</span><span class="person-summary-medal-box-label">Sølv</span><span class="person-summary-medal-box-scopes">DM 1</span>') !== -1, 'sølv box: 1, DM 1 only');
+assert.ok(personHtml.indexOf('person-summary-medal-box--bronse"><span class="person-summary-medal-box-value">1</span><span class="person-summary-medal-box-label">Bronse</span><span class="person-summary-medal-box-scopes">KM 1</span>') !== -1, 'bronse box: 1, KM 1 only');
+
+// Startkort: kf rows under their own heading, the inference
+// footnote inside the section — rows carry the season suffix only
+// when the sesong is older than the current season.
+assert.ok(personHtml.indexOf('person-summary-section-title">Startkort</h3>') !== -1, 'startkort section title');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">Finfelt: A</li>') !== -1, 'current-season kf row has no season suffix');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">Grovfelt: B (2023)</li>') !== -1, 'older-season kf row carries its season');
+assert.ok(personHtml.indexOf('Klasseføring er utledet fra resultater — kan avvike fra offisiell klasseføring') !== -1, 'inference footnote inside the startkort section');
+
+// Personlige rekorder: pb rows under their own heading, always
+// carrying their year.
+assert.ok(personHtml.indexOf('person-summary-section-title">Personlige rekorder</h3>') !== -1, 'personlige rekorder section title');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">25m finpistol: 577 (2024)</li>') !== -1, 'pb row with year');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">50m fripistol: 512 (2023)</li>') !== -1, 'second pb row with year');
 
-// Club line: current club plus Tidligere when past clubs exist.
-assert.ok(personHtml.indexOf('Klubb: Nordre Follo Skytterklubb') !== -1, 'club line names the current club');
-assert.ok(personHtml.indexOf('Tidligere: Tidligere Klubb') !== -1, 'past clubs listed');
+// Utfall: individual DNS/DNF/DSQ counts, only statuses present, the
+// line omitted for persons without any.
+assert.ok(personHtml.indexOf('DNS 2 · DNF 1') !== -1, 'utfall line lists present statuses with counts');
+assert.ok(personHtml.indexOf('DSQ') === -1, 'zero-count statuses are omitted');
 
-// Inference footnote.
-assert.ok(personHtml.indexOf('Klasseføring er utledet fra resultater — kan avvike fra offisiell klasseføring') !== -1, 'inference footnote');
+// Tidligere klubber: former clubs only — the current club lives in
+// the modal header now, not in the body.
+assert.ok(personHtml.indexOf('Tidligere klubber: Tidligere Klubb') !== -1, 'tidligere klubber lists former clubs');
+assert.ok(personHtml.indexOf('Nordre Follo Skytterklubb') === -1, 'the current club is not repeated in the body');
 
-// One club: no Tidligere.
+// One club: no Tidligere line at all.
 var singleClub = copy(personEntry);
 singleClub.klubber = ['Bodø Østre Skytterlag'];
 var singleClubHtml = Summary.personSummaryMarkup(singleClub);
-assert.ok(singleClubHtml.indexOf('Klubb: Bodø Østre Skytterlag') !== -1, 'club line for a single club');
-assert.ok(singleClubHtml.indexOf('Tidligere') === -1, 'no Tidligere with one club');
+assert.ok(singleClubHtml.indexOf('Tidligere klubber') === -1, 'no tidligere line with one club');
+assert.ok(singleClubHtml.indexOf('Bodø Østre Skytterlag') === -1, 'the lone current club stays header-only');
 
-// Both kf and pb empty: the level section is omitted, footnote stays.
+// Both kf and pb empty: both sections are omitted — and with them
+// the footnote, which lives inside the startkort section.
 var noLevels = copy(personEntry);
 noLevels.kf = {};
 noLevels.pb = {};
 var noLevelsHtml = Summary.personSummaryMarkup(noLevels);
-assert.ok(noLevelsHtml.indexOf('person-summary-levels') === -1, 'level section omitted when kf and pb are both empty');
-assert.ok(noLevelsHtml.indexOf('person-summary-footnote') !== -1, 'footnote stays without levels');
+assert.ok(noLevelsHtml.indexOf('Startkort') === -1, 'startkort omitted without kf');
+assert.ok(noLevelsHtml.indexOf('Personlige rekorder') === -1, 'personlige rekorder omitted without pb');
+assert.ok(noLevelsHtml.indexOf('person-summary-footnote') === -1, 'footnote lives in the startkort section');
+assert.ok(noLevelsHtml.indexOf('person-summary-cards') !== -1, 'cards stay without levels');
+
+// No utfall key: the line is omitted (num convention).
+var noUtfall = copy(personEntry);
+delete noUtfall.utfall;
+var noUtfallHtml = Summary.personSummaryMarkup(noUtfall);
+assert.ok(noUtfallHtml.indexOf('DNS') === -1, 'no utfall line without counts');
 
 // ── notFoundMarkup ──────────────────────────────────────────────────────
 

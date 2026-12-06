@@ -384,6 +384,11 @@ var path = require('node:path');
     assert.ok(src.indexOf('personId: r.personId', at) !== -1,
         f + ': fetchEntriesForYear entries must carry personId ' +
         '(the person-modal header prefers the canonical era\'s name)');
+    // The header's "Name — Club" (owner QA round 2) needs the club
+    // on every mapped row, same source-scan reasoning as personId.
+    assert.ok(src.indexOf('club: r.club', at) !== -1,
+        f + ': fetchEntriesForYear entries must carry club ' +
+        '(the person-modal header shows the current club)');
 });
 
 // ── select-all normalization (source-scan pin) ──────────────────────
@@ -992,13 +997,19 @@ var summaryEntry = {
     w12: { starter: 9, seiere: 4 }, tot: { starter: 25, seiere: 7 },
     pb: { '25m finpistol': { score: 577, aar: 2024 } },
     kf: { 'Finfelt': { klasse: 'A', sesong: 2026 } },
-    klubber: ['Tysnes SSK'],
-    medaljer: { gull: 2, solv: 1, bronse: 1 }
+    klubber: ['Tysnes SSK', 'Gamleklubben'],
+    utfall: { dns: 1, dnf: 0, dsq: 0 },
+    medaljer: { gull: { nm: 1, km: 0, dm: 0 },
+                solv: { nm: 0, km: 0, dm: 0 },
+                bronse: { nm: 0, km: 0, dm: 0 } }
 };
 var summaryBody = StandplassPersonModal.renderSammendragBody(summaryEntry);
 assert.ok(summaryBody.indexOf('data-person-summary') !== -1,
     'the entry renders through StandplassClubSummary.personSummaryMarkup');
-assert.ok(summaryBody.indexOf('Tysnes SSK') !== -1,
+assert.ok(summaryBody.indexOf('Finfelt: A') !== -1
+    && summaryBody.indexOf('25m finpistol: 577 (2024)') !== -1
+    && summaryBody.indexOf('Tidligere klubber: Gamleklubben') !== -1
+    && summaryBody.indexOf('DNS 1') !== -1,
     'the artifact entry\'s own values reach the panel');
 assert.strictEqual(
     StandplassPersonModal.renderSammendragBody(null),
@@ -1088,12 +1099,16 @@ var sammendragCss = fs.readFileSync(path.resolve(__dirname, '../../public/styles
  '.person-summary-card-value',
  '.person-summary-card-window',
  '.person-summary-card-sub',
- '.person-summary-levels',
- '.person-summary-levels-title',
+ '.person-summary-medals',
+ '.person-summary-medal-boxes',
+ '.person-summary-medal-box--gull',
+ '.person-summary-medal-box-value',
+ '.person-summary-section',
+ '.person-summary-section-title',
  '.person-summary-levels-list',
  '.person-summary-level ',
+ '.person-summary-utfall',
  '.person-summary-club ',
- '.person-summary-club-past',
  '.person-summary-footnote'].forEach(function (sel) {
     assert.ok(sammendragCss.indexOf(sel) !== -1,
         'styles.css styles the Sammendrag panel (' + sel.trim() + ')');

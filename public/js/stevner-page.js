@@ -1059,7 +1059,7 @@ var StandplassStevnerPage = (function () {
                     return fetcher.fetchYear(base, year).then(function (yearData) {
                         return flattenRows(yearData).filter(function (r) { return r.personId === personId; })
                             .map(function (r) {
-                                return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
+                                return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType, club: r.club,
                                     competition: r.competition, competitionId: r.competitionId, position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };
                             });
                     }).catch(function () { return []; });

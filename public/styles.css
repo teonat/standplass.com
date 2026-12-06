@@ -1374,13 +1374,32 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
 /* The tabs ride in the fixed header: the title takes the free space so
    the pair and the close button keep to the right, and the header wraps
    (title above, tabs + close below) on narrow widths instead of ever
-   scrolling away — the body is the only part that scrolls. */
+   scrolling away — the body is the only part that scrolls. Owner QA
+   round 2: the tabs and the close button sit in one right-aligned side
+   group that never separates — a wrapped header used to leave the ×
+   alone at a line start, parked under the first tab. */
 .person-modal .comp-modal-header {
     flex-wrap: wrap;
 }
 
 .person-modal .comp-modal-title {
     flex: 1;
+}
+
+/* The header's club (owner QA round 2): "Name — Club", the club in
+   the title's size but muted and lighter so the name leads. */
+.comp-modal-title-club {
+    font-weight: 400;
+    font-size: 0.9em;
+    color: var(--text-muted);
+}
+
+.person-modal-header-side {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-left: auto;
+    flex-shrink: 0;
 }
 
 /* The panels carry no layout display rule of their own, so hidden
@@ -1489,12 +1508,9 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
 .person-summary { margin: 0; }
 .person-summary-cards {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 0.5rem;
     margin: 0 0 0.75rem;
-}
-@media (max-width: 700px) {
-    .person-summary-cards { grid-template-columns: repeat(2, 1fr); }
 }
 .person-summary-card {
     background: var(--surface-card);
@@ -1528,16 +1544,18 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     border-top: 1px solid var(--border-faint);
     padding-top: 0.25rem;
 }
-/* Nivå and personlige rekorder: the top3 block's surface and title
-   treatment, list rows at the meritt row's font size. */
-.person-summary-levels {
+/* Startkort and Personlige rekorder (owner QA round 2: klasser and
+   PBs split into their own sections): the top3 block's surface and
+   title treatment, list rows at the meritt row's font size. The
+   inference footnote lives inside the startkort section. */
+.person-summary-section {
     background: var(--surface-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 0.75rem 1rem;
     margin: 0 0 0.75rem;
 }
-.person-summary-levels-title {
+.person-summary-section-title {
     margin: 0 0 0.25rem;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -1550,13 +1568,21 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     padding: 0.15rem 0;
     font-size: 0.9375rem;
 }
+/* Utfall: one muted stat line under the sections — only statuses
+   present, individual counts (the Skammekroken tab expands them). */
+.person-summary-utfall {
+    margin: 0 0 0.75rem;
+    font-size: 0.9375rem;
+}
+.person-summary-utfall-label { color: var(--text-muted); }
+/* Tidligere klubber: the current club rides in the modal header;
+   the body lists only the former clubs. */
 .person-summary-club {
     margin: 0 0 0.75rem;
     font-size: 0.9375rem;
 }
-.person-summary-club-past { color: var(--text-muted); }
 .person-summary-footnote {
-    margin: 0;
+    margin: 0.5rem 0 0;
     font-size: 0.75rem;
     color: var(--text-muted);
 }
@@ -2379,15 +2405,20 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
    over four boxes — Totalt plus one per metal, each tinted with the
    metal's colour. The tints mix the chart-series metal variables
    (which already flip for dark mode) into the card surface, so both
-   themes ride along with no dark-block plumbing. */
-.club-summary-medals {
+   themes ride along with no dark-block plumbing. The person modal's
+   Sammendrag renders the same boxes under the person-summary
+   prefix (owner QA round 2: take the klubb page's lead) — every
+   selector carries both. */
+.club-summary-medals,
+.person-summary-medals {
   background: var(--surface-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.75rem 1rem;
   margin: 0 0 0.75rem;
 }
-.club-summary-medals-title {
+.club-summary-medals-title,
+.person-summary-medals-title {
   margin: 0 0 0.5rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -2395,15 +2426,18 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
-.club-summary-medal-boxes {
+.club-summary-medal-boxes,
+.person-summary-medal-boxes {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 0.5rem;
 }
 @media (max-width: 700px) {
-  .club-summary-medal-boxes { grid-template-columns: repeat(2, 1fr); }
+  .club-summary-medal-boxes,
+  .person-summary-medal-boxes { grid-template-columns: repeat(2, 1fr); }
 }
-.club-summary-medal-box {
+.club-summary-medal-box,
+.person-summary-medal-box {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2414,29 +2448,35 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
   border: 1px solid var(--border);
   text-align: center;
 }
-.club-summary-medal-box--gull {
+.club-summary-medal-box--gull,
+.person-summary-medal-box--gull {
   background: color-mix(in srgb, var(--chart-gold) 14%, var(--surface-card));
   border-color: color-mix(in srgb, var(--chart-gold) 38%, var(--border));
 }
-.club-summary-medal-box--solv {
+.club-summary-medal-box--solv,
+.person-summary-medal-box--solv {
   background: color-mix(in srgb, var(--chart-silver) 16%, var(--surface-card));
   border-color: color-mix(in srgb, var(--chart-silver) 40%, var(--border));
 }
-.club-summary-medal-box--bronse {
+.club-summary-medal-box--bronse,
+.person-summary-medal-box--bronse {
   background: color-mix(in srgb, var(--chart-bronze) 14%, var(--surface-card));
   border-color: color-mix(in srgb, var(--chart-bronze) 38%, var(--border));
 }
-.club-summary-medal-box-value {
+.club-summary-medal-box-value,
+.person-summary-medal-box-value {
   font-size: 1.375rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
-.club-summary-medal-box-label {
+.club-summary-medal-box-label,
+.person-summary-medal-box-label {
   font-size: 0.8125rem;
   font-weight: 600;
 }
-.club-summary-medal-box-scopes {
+.club-summary-medal-box-scopes,
+.person-summary-medal-box-scopes {
   font-size: 0.75rem;
   color: var(--text-muted);
   white-space: nowrap;

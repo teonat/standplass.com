@@ -1327,7 +1327,7 @@ var StandplassClubStats = (function () {
                     var rows = [];
                     rowSets.forEach(function (set) { rows = rows.concat(set); });
                     return rows.filter(function (r) { return r.personId === personId; }).map(function (r) {
-                        return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
+                        return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType, club: r.club,
                             competition: r.competition, position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };
                     });
                 });

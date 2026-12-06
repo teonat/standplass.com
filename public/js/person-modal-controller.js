@@ -99,11 +99,20 @@ var StandplassPersonModalController = (function () {
 
         function showModal(title, body, headerExtras) {
             ensureModalEl();
+            // The tabs and the close button ride in one right-aligned
+            // side group that never separates (owner QA round 2: at
+            // ~516px a wrapped header left the × alone at a line
+            // start, parked under the first tab). The header still
+            // wraps — title above, the side group below — but the ×
+            // is always the group's right edge, top-right in every
+            // width.
             modalEl.innerHTML = '<div class="person-modal-shell">'
                 + '<div class="comp-modal-header">'
                 + '<h2 class="comp-modal-title" id="' + cfg.idPrefix + '-person-modal-title">' + title + '</h2>'
+                + '<div class="person-modal-header-side">'
                 + (headerExtras || '')
                 + '<button type="button" class="comp-modal-close" id="' + cfg.idPrefix + '-person-modal-close" aria-label="Lukk">×</button>'
+                + '</div>'
                 + '</div>'
                 + '<div class="comp-modal-body">' + body + '</div>'
                 + '</div>';
@@ -758,6 +767,48 @@ var StandplassPersonModalController = (function () {
                     }
                 }
                 var resolvedName = canonicalName || fallbackName || personName;
+                // Header club (owner QA round 2): the club on the
+                // person's latest start — the same
+                // newest-last-appearance-first convention the
+                // persons artifact uses for klubber[0], with the
+                // canonical id's rows preferred (an old-id deep link
+                // keeps the current-era club) and alphabetical
+                // tie-breaks. Derived from the loaded year rows, so
+                // it renders with the header, before any artifact
+                // fetch; tidligere klubber (the artifact's
+                // klubber[1:]) stay in the Sammendrag body.
+                var resolvedClub = (function () {
+                    function bestClub(filter) {
+                        var byClub = {};
+                        nameYears.forEach(function (year) {
+                            (entriesByYear[year] || []).forEach(function (e) {
+                                if (!e || !e.club
+                                    || (filter && !filter(e))) { return; }
+                                if (!byClub[e.club] || e.date > byClub[e.club]) {
+                                    byClub[e.club] = e.date;
+                                }
+                            });
+                        });
+                        var best = null;
+                        Object.keys(byClub).forEach(function (club) {
+                            if (best === null
+                                || byClub[club] > byClub[best]
+                                || (byClub[club] === byClub[best]
+                                    && club.localeCompare(best, 'no') < 0)) {
+                                best = club;
+                            }
+                        });
+                        return best;
+                    }
+                    return bestClub(function (e) {
+                               return e.personId === personId;
+                           })
+                        || bestClub(null);
+                })();
+                var titleHtml = esc(resolvedName || 'Ukjent skytter')
+                    + (resolvedClub
+                        ? ' <span class="comp-modal-title-club">— ' + esc(resolvedClub) + '</span>'
+                        : '');
                 // initialDisc applies on direct opens even when open()
                 // passed a metric-only urlFilters (an entry point's chart
                 // request); a p_disc deep link is the only override.
@@ -765,7 +816,7 @@ var StandplassPersonModalController = (function () {
                     filters.discs = StandplassPersonModal.resolveInitialFilter(initialDisc, knownValues('discipline'));
                 }
                 modalDisplayName = resolvedName || modalDisplayName;
-                showModal(esc(resolvedName || 'Ukjent skytter'), personModalBodyMarkup(), personModalTabsMarkup());
+                showModal(titleHtml, personModalBodyMarkup(), personModalTabsMarkup());
                 wirePersonModalFilters();
                 var switchTab = wirePersonTabs();
                 if (personTab === 'sammendrag') { switchTab('sammendrag'); }

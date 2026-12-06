@@ -49,14 +49,21 @@ var StandplassClubSummary = (function () {
 
     // The artifact writes 'solv' (ASCII key); display is Norwegian.
     var MEDAL_KINDS = [
-        { key: 'gull', label: 'Gull', cls: 'club-summary-medal-box--gull' },
-        { key: 'solv', label: 'Sølv', cls: 'club-summary-medal-box--solv' },
-        { key: 'bronse', label: 'Bronse', cls: 'club-summary-medal-box--bronse' }
+        { key: 'gull', label: 'Gull', cls: 'medal-box--gull' },
+        { key: 'solv', label: 'Sølv', cls: 'medal-box--solv' },
+        { key: 'bronse', label: 'Bronse', cls: 'medal-box--bronse' }
     ];
     var MEDAL_SCOPES = [
         { key: 'nm', label: 'NM' },
         { key: 'km', label: 'KM' },
         { key: 'dm', label: 'DM' }
+    ];
+    // Individual utfall statuses (the Skammekroken vocabulary);
+    // anything else in the artifact stays uncounted.
+    var UTFALL_STATUSES = [
+        { key: 'dns', label: 'DNS' },
+        { key: 'dnf', label: 'DNF' },
+        { key: 'dsq', label: 'DSQ' }
     ];
 
     // ── Shared pieces ────────────────────────────────────────────
@@ -113,14 +120,14 @@ var StandplassClubSummary = (function () {
             return s.label + ' ' + num(scopes[s.key]);
         }).join(' · ');
     }
-    function medalBoxHtml(label, count, line, cls) {
-        return '<div class="club-summary-medal-box' + (cls ? ' ' + cls : '') + '">'
-            + '<span class="club-summary-medal-box-value">' + esc(count) + '</span>'
-            + '<span class="club-summary-medal-box-label">' + esc(label) + '</span>'
-            + (line ? '<span class="club-summary-medal-box-scopes">' + esc(line) + '</span>' : '')
+    function medalBoxHtml(prefix, label, count, line, cls) {
+        return '<div class="' + prefix + '-medal-box' + (cls ? ' ' + cls : '') + '">'
+            + '<span class="' + prefix + '-medal-box-value">' + esc(count) + '</span>'
+            + '<span class="' + prefix + '-medal-box-label">' + esc(label) + '</span>'
+            + (line ? '<span class="' + prefix + '-medal-box-scopes">' + esc(line) + '</span>' : '')
             + '</div>';
     }
-    function medalsSectionHtml(medaljer) {
+    function medalsSectionHtml(prefix, medaljer) {
         medaljer = medaljer || {};
         var total = medalTotal(medaljer);
         if (total <= 0) { return ''; }
@@ -130,13 +137,14 @@ var StandplassClubSummary = (function () {
                 scopeTotals[s.key] += num((medaljer[k.key] || {})[s.key]);
             });
         });
-        return '<div class="club-summary-medals">'
-            + '<h3 class="club-summary-medals-title">Mesterskapsmedaljer · ' + SINCE_LABEL + '</h3>'
-            + '<div class="club-summary-medal-boxes">'
-            + medalBoxHtml('Totalt', total, scopesLine(scopeTotals))
+        return '<div class="' + prefix + '-medals">'
+            + '<h3 class="' + prefix + '-medals-title">Mesterskapsmedaljer · ' + SINCE_LABEL + '</h3>'
+            + '<div class="' + prefix + '-medal-boxes">'
+            + medalBoxHtml(prefix, 'Totalt', total, scopesLine(scopeTotals))
             + MEDAL_KINDS.map(function (k) {
-                return medalBoxHtml(k.label, metalTotal(medaljer[k.key]),
-                    scopesLine(medaljer[k.key]), k.cls);
+                return medalBoxHtml(prefix, k.label,
+                    metalTotal(medaljer[k.key]),
+                    scopesLine(medaljer[k.key]), prefix + '-' + k.cls);
             }).join('')
             + '</div>'
             + '</div>';
@@ -261,7 +269,7 @@ var StandplassClubSummary = (function () {
             + cardHtml('club-summary', 'Topp-3 plasseringer', num(w12.topp3), W12_LABEL, sinceSub(tot.topp3))
             + cardHtml('club-summary', 'Arrangerte stevner', num(arrangert.w12), W12_LABEL, sinceSub(arrangert.tot))
             + '</div>'
-            + medalsSectionHtml(entry.medaljer)
+            + medalsSectionHtml('club-summary', entry.medaljer)
             + chartSectionHtml(clubName, entry.aar, entry.aarUnike)
             + top3SectionHtml(entry.topp3aktive, entry.topp3aktiveTot)
             + statsLinkHtml(clubName)
@@ -278,6 +286,10 @@ var StandplassClubSummary = (function () {
 
     // `Finfelt: A` — the season suffix appears only when the sesong
     // is older than the current season.
+    // The Startkort section: one row per class-tracked øvelse (felt
+    // ladders by percentage, bane 25m ladders by points — the
+    // artifact's kf), alphabetical — with the inference footnote
+    // inside the section, omitted without kf rows.
     function kfRowHtml(ovelse, kf) {
         var text = ovelse + ': ' + kf.klasse;
         var sesong = kf.sesong != null ? Number(kf.sesong) : null;
@@ -286,47 +298,67 @@ var StandplassClubSummary = (function () {
         }
         return '<li class="person-summary-level">' + esc(text) + '</li>';
     }
+    function startkortSectionHtml(entry) {
+        var kf = entry.kf || {};
+        var kfRows = Object.keys(kf).filter(function (k) {
+            return kf[k] != null && kf[k].klasse != null;
+        }).sort(function (a, b) { return a.localeCompare(b, 'no'); })
+            .map(function (k) { return kfRowHtml(k, kf[k]); });
+        if (!kfRows.length) { return ''; }
+        return '<div class="person-summary-section">'
+            + '<h3 class="person-summary-section-title">Startkort</h3>'
+            + '<ul class="person-summary-levels-list">' + kfRows.join('') + '</ul>'
+            + '<p class="person-summary-footnote">' + esc(KF_FOOTNOTE) + '</p>'
+            + '</div>';
+    }
 
-    // `25m finpistol: 577 (2024)` — pb rows always carry their year.
+    // Personlige rekorder: one row per pb discipline (score + year),
+    // alphabetical — `25m finpistol: 577 (2024)`.
     function pbRowHtml(discipline, pb) {
         var text = discipline + ': ' + num(pb.score);
         if (pb.aar != null) { text += ' (' + num(pb.aar) + ')'; }
         return '<li class="person-summary-level">' + esc(text) + '</li>';
     }
-
-    // Level section: one row per ladder øvelse (kf), then one per pb
-    // discipline, each group alphabetical — omitted when both empty.
-    function levelsSectionHtml(entry) {
-        var kf = entry.kf || {};
+    function personligeRekorderSectionHtml(entry) {
         var pb = entry.pb || {};
-        var kfRows = Object.keys(kf).filter(function (k) {
-            return kf[k] != null && kf[k].klasse != null;
-        }).sort(function (a, b) { return a.localeCompare(b, 'no'); })
-            .map(function (k) { return kfRowHtml(k, kf[k]); });
         var pbRows = Object.keys(pb).filter(function (d) {
             return pb[d] != null && pb[d].score != null;
         }).sort(function (a, b) { return a.localeCompare(b, 'no'); })
             .map(function (d) { return pbRowHtml(d, pb[d]); });
-        if (!kfRows.length && !pbRows.length) { return ''; }
-        return '<div class="person-summary-levels">'
-            + '<h3 class="person-summary-levels-title">Nivå og personlige rekorder</h3>'
-            + '<ul class="person-summary-levels-list">' + kfRows.join('') + pbRows.join('') + '</ul>'
+        if (!pbRows.length) { return ''; }
+        return '<div class="person-summary-section">'
+            + '<h3 class="person-summary-section-title">Personlige rekorder</h3>'
+            + '<ul class="person-summary-levels-list">' + pbRows.join('') + '</ul>'
             + '</div>';
     }
 
-    // `Klubb: <current>` plus `Tidligere: …` when past clubs exist;
-    // omitted entirely without any club.
-    function clubLineHtml(klubber) {
+    // Utfall: individual DNS/DNF/DSQ counts (siden 2021), one
+    // muted line naming only the statuses present — omitted without
+    // any. The Skammekroken tab expands the same statuses row by row.
+    function utfallLineHtml(entry) {
+        var utfall = entry.utfall || {};
+        var parts = UTFALL_STATUSES.filter(function (s) {
+            return num(utfall[s.key]) > 0;
+        }).map(function (s) {
+            return s.label + ' ' + num(utfall[s.key]);
+        });
+        if (!parts.length) { return ''; }
+        return '<p class="person-summary-utfall">'
+            + '<span class="person-summary-utfall-label">Utfall:</span> '
+            + esc(parts.join(' · ')) + '</p>';
+    }
+
+    // Tidligere klubber: the clubs after the current one (the
+    // current club rides in the modal header, owner QA round 2);
+    // omitted with fewer than two clubs, and the current club is
+    // never repeated in the body.
+    function tidligereKlubberHtml(klubber) {
         var clubs = (klubber || []).filter(function (c) {
             return c != null && String(c) !== '';
         });
-        if (!clubs.length) { return ''; }
-        return '<p class="person-summary-club">Klubb: ' + esc(clubs[0])
-            + (clubs.length > 1
-                ? ' <span class="person-summary-club-past">Tidligere: '
-                    + esc(clubs.slice(1).join(', ')) + '</span>'
-                : '')
-            + '</p>';
+        if (clubs.length < 2) { return ''; }
+        return '<p class="person-summary-club">Tidligere klubber: '
+            + esc(clubs.slice(1).join(', ')) + '</p>';
     }
 
     function personSummaryMarkup(entry) {
@@ -336,12 +368,13 @@ var StandplassClubSummary = (function () {
         return '<section class="person-summary" data-person-summary>'
             + '<div class="person-summary-cards">'
             + cardHtml('person-summary', 'Starter', num(w12.starter), W12_LABEL, sinceSub(tot.starter))
-            + cardHtml('person-summary', 'Mesterskapsmedaljer', medalTotal(entry.medaljer), SINCE_LABEL, null)
             + cardHtml('person-summary', '1.-plasser', num(w12.seiere), W12_LABEL, sinceSub(tot.seiere))
             + '</div>'
-            + levelsSectionHtml(entry)
-            + clubLineHtml(entry.klubber)
-            + '<p class="person-summary-footnote">' + esc(KF_FOOTNOTE) + '</p>'
+            + medalsSectionHtml('person-summary', entry.medaljer)
+            + startkortSectionHtml(entry)
+            + personligeRekorderSectionHtml(entry)
+            + utfallLineHtml(entry)
+            + tidligereKlubberHtml(entry.klubber)
             + '</section>';
     }
 
