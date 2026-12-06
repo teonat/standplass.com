@@ -1309,4 +1309,98 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'no raw map destroy loops remain (the null-key crash shape)');
 })();
 
+// ── Source-scan pins: drilldown Sammendrag/Detaljert tabs ──────────────
+// The tab shell, the summary panel's artifact fetch and the link
+// interception are DOM wiring (manual QA territory), pinned by source
+// text (the embed.js precedent): the tab param is klubb-scoped with a
+// sammendrag default, the shell renders only in the drilldown path,
+// the summary panel mounts from a module-level cached fetch of the
+// committed artifact, and the summary link switches to Detaljert
+// instead of navigating back into the same page's default tab.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+
+    // Tab shell: Sammendrag/Detaljert buttons with tab semantics
+    // (aria-selected carries the active state).
+    assert.ok(src.indexOf('data-tab="sammendrag"') !== -1,
+        'tab shell: the Sammendrag button renders');
+    assert.ok(src.indexOf('data-tab="detaljert"') !== -1,
+        'tab shell: the Detaljert button renders');
+    assert.ok(/data-tab="sammendrag"[^>]*aria-selected="/.test(src),
+        'tab shell: the tab buttons carry aria-selected');
+
+    // The tab param: parsed with a sammendrag default — and only read
+    // when a klubb param is present (the toplists view never reads or
+    // writes it).
+    assert.ok(src.indexOf("params.get('tab')") !== -1,
+        'tab param: parsed from the URL');
+    assert.ok(src.indexOf("'detaljert' : 'sammendrag'") !== -1,
+        'tab param: defaults to sammendrag');
+
+    // The summary panel's artifact fetch.
+    assert.ok(src.indexOf("'/data/sammendrag/klubber.json'") !== -1,
+        'summary panel: the committed club artifact is fetched');
+
+    // The muted fallback message.
+    assert.ok(src.indexOf('Sammendrag er ikke tilgjengelig ennå') !== -1,
+        'summary panel: the muted unavailable message exists');
+
+    // The summary link's interception: delegated click matching,
+    // preventDefault, then the same switch path the tab buttons use.
+    var linkIdx = src.indexOf("closest('a.club-summary-link')");
+    assert.ok(linkIdx !== -1,
+        'link interception: a.club-summary-link is matched by delegated clicks');
+    assert.ok(src.indexOf('e.preventDefault()', linkIdx) !== -1,
+        'link interception: the navigation is prevented');
+    assert.ok(src.indexOf("switchDrilldownTab('detaljert')", linkIdx) !== -1,
+        'link interception: switches to the Detaljert tab');
+
+    // The toplists view stays untouched: no tab shell there.
+    var topIdx = src.indexOf('function renderToplists');
+    var topEnd = src.indexOf('function toplistState');
+    assert.ok(topIdx !== -1 && topEnd !== -1, 'renderToplists bounds found');
+    assert.ok(src.slice(topIdx, topEnd).indexOf('club-stats-tab') === -1,
+        'toplists view: no tab shell in renderToplists');
+
+    // The page markup loads the summary builders between chart.js
+    // (the chart slot's dependency) and the page module.
+    var html = fs.readFileSync(
+        path.resolve(__dirname, '../../public/klubbstatistikk.html'), 'utf8');
+    var chartTag = html.indexOf('/js/chart.js');
+    var summaryTag = html.indexOf('/js/club-summary.js');
+    var pageTag = html.indexOf('/js/club-stats-page.js');
+    assert.ok(chartTag !== -1 && summaryTag !== -1 && pageTag !== -1,
+        'klubbstatistikk.html loads chart.js, club-summary.js and club-stats-page.js');
+    assert.ok(chartTag < summaryTag && summaryTag < pageTag,
+        'klubbstatistikk.html: club-summary.js loads after chart.js and before club-stats-page.js');
+
+    // Styles: the summary panel's classes and the tab-shell chrome.
+    var css = fs.readFileSync(
+        path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+    assert.ok(css.indexOf('.club-summary ') !== -1,
+        'styles: .club-summary rules exist');
+    assert.ok(css.indexOf('.club-summary-cards') !== -1,
+        'styles: the summary cards grid exists');
+    assert.ok(css.indexOf('.club-summary-card-label') !== -1
+        && css.indexOf('.club-summary-card-value') !== -1
+        && css.indexOf('.club-summary-card-window') !== -1,
+        'styles: card label/value/window classes exist');
+    assert.ok(css.indexOf('.club-summary-medals') !== -1,
+        'styles: the medals section exists');
+    assert.ok(css.indexOf('.club-summary-chart') !== -1,
+        'styles: the chart slot exists');
+    assert.ok(css.indexOf('.club-summary-top3') !== -1,
+        'styles: the top-3 list exists');
+    assert.ok(css.indexOf('.club-summary-link') !== -1,
+        'styles: the summary link exists');
+    assert.ok(css.indexOf('.club-stats-tabs') !== -1
+        && css.indexOf('.club-stats-tab-btn') !== -1,
+        'styles: the tab shell and its buttons exist');
+    assert.ok(css.indexOf('.club-stats-tab-panel[hidden]') !== -1,
+        'styles: the hidden-panel insurance exists');
+})();
+
 console.log('club-stats.test.js: all tests passed');

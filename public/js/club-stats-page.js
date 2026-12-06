@@ -1039,6 +1039,27 @@ var StandplassClubStats = (function () {
         return all;
     }
 
+    // ── Club summary artifact (the drilldown's Sammendrag tab) ───────
+    // Module-level cached fetch of /data/sammendrag/klubber.json: one
+    // fetch per page load, shared across every drilldown re-render
+    // (year/program changes, club switches — each mounts the panel
+    // again from this same promise). Rejections cache too — the muted
+    // fallback message is the panel's honest state until the next
+    // page load. The no-op catch keeps a rejection nobody observes
+    // yet (fetch settles before any panel mounts) from surfacing as
+    // an unhandled rejection; mounters attach their own handlers.
+    var clubSummaryArtifactPromise = null;
+    function fetchClubSummaryArtifact(fetchImpl) {
+        if (!clubSummaryArtifactPromise) {
+            clubSummaryArtifactPromise = fetchImpl('/data/sammendrag/klubber.json').then(function (res) {
+                if (!res.ok) { throw new Error('Failed to fetch club summary artifact: ' + res.status); }
+                return res.json();
+            });
+            clubSummaryArtifactPromise.catch(function () { });
+        }
+        return clubSummaryArtifactPromise;
+    }
+
     // ── init / DOM wiring ──────────────────────────────────────────────
 
     var MIN_SHOOTERS = 3;
@@ -1058,6 +1079,11 @@ var StandplassClubStats = (function () {
         var activeProgram = (programParam === 'felt' || programParam === 'bane') ? programParam : 'alle';
         var yearParam = parseInt(params.get('year'), 10);
         var activeMetric = normalizeClubChartMetric(params.get('metric'));
+        // The drilldown's Sammendrag/Detaljert tab (URL param `tab`).
+        // Read only when a klubb param is present — the toplists view
+        // never reads or writes it — and defaulted to sammendrag:
+        // anything but an explicit detaljert reads as the default.
+        var activeTab = (klubbParam && params.get('tab') === 'detaljert') ? 'detaljert' : 'sammendrag';
         // The drilldown's data-derived club name (set by renderDrilldown);
         // the metric-toggle handler re-renders the chart section with it.
         var resolvedClub = null;
@@ -1680,6 +1706,10 @@ var StandplassClubStats = (function () {
             leadEl.innerHTML = 'Topplister og statistikk for skytteklubber. '
                 + 'Data fra skyting.no – kun pistol og revolver (feltskyting og baneskyting).';
             id('-club-search-group').style.display = '';
+            // The drilldown's Sammendrag tab hides the filter bar
+            // (Detaljert-only controls); every path back to the
+            // toplists — the not-found fallback — must restore it.
+            filtersEl.style.display = '';
 
             var stats = getStatsForYear(activeYear, activeProgram);
             var prevYear = activeYear - 1;
@@ -1889,6 +1919,74 @@ var StandplassClubStats = (function () {
 
         // ── Drilldown rendering ────────────────────────────────────────
 
+        // The drilldown's tab shell — the person modal's tab-pair
+        // conventions (program-toggle pills, active state on the
+        // buttons, panels toggled via hidden, focus moves to the
+        // newly selected tab on switch) with tab semantics: the
+        // buttons are tabs, so the active state is aria-selected.
+        function renderDrilldownTabsHtml() {
+            return '<div class="program-toggle club-stats-tabs" role="tablist" aria-label="Visning">'
+                + '<button type="button" role="tab" class="program-btn club-stats-tab-btn'
+                + (activeTab === 'sammendrag' ? ' program-btn--active' : '')
+                + '" data-tab="sammendrag" aria-selected="' + (activeTab === 'sammendrag') + '">Sammendrag</button>'
+                + '<button type="button" role="tab" class="program-btn club-stats-tab-btn'
+                + (activeTab === 'detaljert' ? ' program-btn--active' : '')
+                + '" data-tab="detaljert" aria-selected="' + (activeTab === 'detaljert') + '">Detaljert</button>'
+                + '</div>';
+        }
+
+        // The Sammendrag panel's muted fallback — a failed fetch or an
+        // absent artifact key. The tab still works; Detaljert is
+        // unaffected.
+        function clubSummaryUnavailableHtml() {
+            return '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig ennå</p>';
+        }
+
+        // Sammendrag panel mount: fetchClubSummaryArtifact is the
+        // module-level cached fetch (one fetch per page load), the
+        // club resolves by EXACT artifact key (this resolved,
+        // data-derived name — the artifact keys are the data's own
+        // club strings), and the panel mounts the summary markup
+        // as-is: its chart renders inline via StandplassChart, so
+        // mounting the markup is all this does. A re-render while the
+        // fetch is in flight leaves this captured panelEl detached —
+        // writing into detached DOM is a no-op, and the fresh render
+        // mounts its own copy from the same cached promise.
+        function mountClubSummaryPanel(panelEl, clubName) {
+            panelEl.innerHTML = '<p class="ranking-status-msg">Laster klubbkort…</p>';
+            fetchClubSummaryArtifact(window.fetch.bind(window)).then(function (artifact) {
+                var entry = artifact && artifact.klubber ? artifact.klubber[clubName] : null;
+                panelEl.innerHTML = entry
+                    ? StandplassClubSummary.clubSummaryMarkup(clubName, entry)
+                    : clubSummaryUnavailableHtml();
+            }).catch(function () {
+                panelEl.innerHTML = clubSummaryUnavailableHtml();
+            });
+        }
+
+        // Tab switching — the person modal's switchTab pattern: button
+        // classes + aria-selected, panels via hidden, plus the URL
+        // sync through the page's param machinery (non-default only:
+        // tab=detaljert; back to sammendrag deletes the param). Focus
+        // moves to the newly selected tab (the summary-link
+        // interception path needs it — its own panel hides under the
+        // switch), and Detaljert's controls follow the tab.
+        function switchDrilldownTab(tab) {
+            activeTab = tab === 'detaljert' ? 'detaljert' : 'sammendrag';
+            setUrlParam('tab', activeTab === 'detaljert' ? 'detaljert' : null);
+            Array.prototype.forEach.call(contentEl.querySelectorAll('.club-stats-tab-btn'), function (b) {
+                var selected = b.getAttribute('data-tab') === activeTab;
+                b.classList.toggle('program-btn--active', selected);
+                b.setAttribute('aria-selected', String(selected));
+            });
+            Array.prototype.forEach.call(contentEl.querySelectorAll('[data-club-tab-panel]'), function (p) {
+                p.hidden = p.getAttribute('data-club-tab-panel') !== activeTab;
+            });
+            filtersEl.style.display = activeTab === 'detaljert' ? '' : 'none';
+            var focusBtn = contentEl.querySelector('.club-stats-tab-btn[data-tab="' + activeTab + '"]');
+            if (focusBtn) { focusBtn.focus(); }
+        }
+
         function renderDrilldown(clubName) {
             // Resolve against data-derived club list
             var resolved = null;
@@ -1905,6 +2003,9 @@ var StandplassClubStats = (function () {
                 klubbParam = null;
                 var qs = new URLSearchParams(urlState.getSearch());
                 qs.delete('klubb');
+                // The tab param is drilldown-scoped — it must not
+                // linger on the toplists URL the fallback writes.
+                qs.delete('tab');
                 urlState.setSearch('?' + qs.toString());
                 statusEl.textContent = 'Fant ikke klubb «' + clubName + '». Viser toplister i stedet.';
                 renderToplists();
@@ -1915,6 +2016,10 @@ var StandplassClubStats = (function () {
             titleEl.textContent = resolved;
             leadEl.innerHTML = '<a href="/klubbstatistikk" class="club-stats-back">← Tilbake til topplister</a>';
             id('-club-search-group').style.display = 'none';
+            // The year/program/rows controls filter Detaljert's
+            // content only — on the Sammendrag tab they hide (the
+            // switch path re-shows them; a re-render keeps the tab).
+            filtersEl.style.display = activeTab === 'detaljert' ? '' : 'none';
 
             var stats = getStatsForYear(activeYear, activeProgram);
             var clubStat = stats[resolved];
@@ -2031,7 +2136,23 @@ var StandplassClubStats = (function () {
             // absent from THIS view (an empty card renders no table and
             // leaves its key unwired) can't crash the next switch.
             destroyWires(drilldownWires);
-            contentEl.innerHTML = summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote;
+            // The tab shell wraps the drilldown: Detaljert carries the
+            // existing content unmodified (the year selector and every
+            // existing control live inside it), Sammendrag is the
+            // klubbkort summary. hidden is set per activeTab so a
+            // re-render keeps the user's tab.
+            contentEl.innerHTML = renderDrilldownTabsHtml()
+                + '<div class="club-stats-tab-panel" data-club-tab-panel="sammendrag"'
+                + (activeTab === 'sammendrag' ? '' : ' hidden') + '></div>'
+                + '<div class="club-stats-tab-panel" data-club-tab-panel="detaljert"'
+                + (activeTab === 'detaljert' ? '' : ' hidden') + '>'
+                + summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote
+                + '</div>';
+            // The Sammendrag panel mounts from the module-level cached
+            // artifact fetch — one fetch per page load, shared across
+            // re-renders — resolving the club by the exact artifact
+            // key: this resolved, data-derived name.
+            mountClubSummaryPanel(contentEl.querySelector('[data-club-tab-panel="sammendrag"]'), resolved);
             wireTop3();
             wireDrilldownTables();
             wireChartTable();
@@ -2218,6 +2339,28 @@ var StandplassClubStats = (function () {
             rerenderTop3Section();
             var refocus = contentEl.querySelector('.top3-mode [aria-pressed="true"]');
             if (refocus) { refocus.focus(); }
+        });
+
+        // Drilldown tabs + the summary panel's link: one delegated
+        // listener for both (the metric-toggle/top3-mode pattern — the
+        // shell markup is replaced on every drilldown re-render, so
+        // per-render bindings would be lost and listener adds would
+        // stack). Both targets exist only in the drilldown DOM, so the
+        // toplists view never reaches either branch. The summary's
+        // "Se hele klubbstatistikken" link points back at this same
+        // page's default tab — a loop — so a click on it inside the
+        // Sammendrag panel switches to Detaljert instead of navigating
+        // (preventDefault + the same tab-switch path + tab param sync).
+        contentEl.addEventListener('click', function (e) {
+            if (!e.target.closest) { return; }
+            var summaryLink = e.target.closest('a.club-summary-link');
+            if (summaryLink && summaryLink.closest('[data-club-tab-panel="sammendrag"]')) {
+                e.preventDefault();
+                switchDrilldownTab('detaljert');
+                return;
+            }
+            var tabBtn = e.target.closest('.club-stats-tab-btn');
+            if (tabBtn) { switchDrilldownTab(tabBtn.getAttribute('data-tab')); }
         });
 
         function top3Handlers() {
