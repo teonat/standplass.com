@@ -1131,10 +1131,14 @@ var StandplassClubStats = (function () {
                 return (seriesMean[b.seriesIdx] || 0) - (seriesMean[a.seriesIdx] || 0);
             });
             var lastBelowY = Infinity;
+            // Baseline of the lowest label placed ABOVE its dot in this
+            // group — the stack anchor a flipped label must clear.
+            var lastAboveLabelY = -Infinity;
             group.forEach(function (d, i) {
                 var labelY;
                 if (i === 0) {
                     labelY = d.y - 8;
+                    lastAboveLabelY = labelY;
                 } else {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
@@ -1145,11 +1149,16 @@ var StandplassClubStats = (function () {
                     // …but a dot at that clamp line leaves the clamped
                     // label on the dot itself (an 8px-font label needs
                     // ~11px of clearance below its dot). When below
-                    // can't fit, the label flips above its dot: the
-                    // pair's upper dot sits well clear whenever the
-                    // lower one hugs the axis, so its above-label is
-                    // far from the flipped one.
-                    if (labelY - d.y < 11) { labelY = d.y - 8; }
+                    // can't fit, the label flips above its dot —
+                    // stacked at least 10px under any above-label the
+                    // group already placed (the below-cascade's
+                    // spacing) yet never closer than 6px to its own
+                    // dot: a close felt/bane pair keeps both labels
+                    // legible instead of crashing them together.
+                    if (labelY - d.y < 11) {
+                        labelY = Math.max(d.y - 8, Math.min(lastAboveLabelY + 10, d.y - 6));
+                        lastAboveLabelY = labelY;
+                    }
                     lastBelowY = labelY;
                 }
                 labels += '<text x="' + d.x.toFixed(1) + '" y="' + labelY.toFixed(1)
