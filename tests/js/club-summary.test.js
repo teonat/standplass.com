@@ -153,6 +153,23 @@ assert.deepStrictEqual(gapSeries[1].points, [
     { year: 2021, value: 0 }, { year: 2022, value: 4 }
 ], 'missing branch value reads as 0');
 
+// A year absent between the first and the last is zero activity on
+// BOTH branches — the chart's x positions are index-based, so a gap
+// would plot its neighbouring years as adjacent.
+var gapYears = Summary.chartSeriesFor({
+    '2022': { felt: 3 },
+    '2025': { felt: 5, bane: 4 },
+    '2026': { felt: 7 }
+});
+assert.deepStrictEqual(gapYears[0].points, [
+    { year: 2022, value: 3 }, { year: 2023, value: 0 }, { year: 2024, value: 0 },
+    { year: 2025, value: 5 }, { year: 2026, value: 7 }
+], 'absent years fill with 0: felt');
+assert.deepStrictEqual(gapYears[1].points, [
+    { year: 2022, value: 0 }, { year: 2023, value: 0 }, { year: 2024, value: 0 },
+    { year: 2025, value: 4 }, { year: 2026, value: 0 }
+], 'absent years fill with 0: bane');
+
 // A missing/empty aar still yields the two-series shape with no points.
 var emptySeries = Summary.chartSeriesFor(undefined);
 assert.strictEqual(emptySeries.length, 2, 'shape survives a missing aar');

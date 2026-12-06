@@ -9,9 +9,11 @@
 // state — the host page renders and wires the markup (later tasks).
 //
 // File pattern: mode-resolve.js — a pure global-IIFE with a Node
-// require guard, no dependencies of its own. The chart slot consumes
-// StandplassChart (public/js/chart.js, loaded before this file) at
-// call time, exactly like club-stats-page.js.
+// require guard, no dependencies of its own. The CLUB summary
+// consumes StandplassChart at call time (public/js/chart.js, loaded
+// by the pages that render it: klubbstatistikk and the embeds via
+// DEPENDENCY_PATHS); the PERSON summary is chart-free, which is why
+// the modal-host pages need no chart.js.
 var StandplassClubSummary = (function () {
     'use strict';
 
@@ -115,10 +117,19 @@ var StandplassClubSummary = (function () {
 
     // aar: { '2021': { felt: n, bane: n }, ... } → the two-series
     // chart shape. Years sort numerically; a year present without one
-    // branch counts as 0 for that branch.
+    // branch counts as 0 for that branch, and every year absent
+    // between the first and the last fills with 0 on both branches —
+    // the chart's x positions are index-based, so a gap would plot
+    // its neighbouring years as adjacent.
     function chartSeriesFor(aar) {
         aar = aar || {};
-        var years = Object.keys(aar).map(Number).sort(function (a, b) { return a - b; });
+        var present = Object.keys(aar).map(Number).sort(function (a, b) { return a - b; });
+        var years = [];
+        if (present.length) {
+            for (var y = present[0]; y <= present[present.length - 1]; y++) {
+                years.push(y);
+            }
+        }
         function pointsFor(branch) {
             return years.map(function (y) {
                 var byYear = aar[String(y)] || {};

@@ -180,8 +180,10 @@ assert.ok(embedSource.indexOf('StandplassKlubbkortPage.buildMarkup') !== -1,
 assert.ok(embedSource.indexOf('StandplassKlubbkortPage.init') !== -1,
     'initFor dispatches klubbkort to StandplassKlubbkortPage.init');
 // DEPENDENCY_PATHS gained exactly the klubbkort view's own scripts
-// (/js/chart.js was already there) -- klubber.json markup comes from
-// club-summary.js, the page glue from klubbkort-page.js.
+// (/js/chart.js was added earlier in this same branch, by the chart
+// extraction task, so only these two entries came from the klubbkort
+// task) -- klubber.json markup comes from club-summary.js, the page
+// glue from klubbkort-page.js.
 assert.ok(embedSource.indexOf("'/js/club-summary.js'") !== -1,
     'embed.js loads club-summary.js (the klubbkort markup builders)');
 assert.ok(embedSource.indexOf("'/js/klubbkort-page.js'") !== -1,

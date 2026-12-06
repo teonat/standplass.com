@@ -1919,19 +1919,19 @@ var StandplassClubStats = (function () {
 
         // ── Drilldown rendering ────────────────────────────────────────
 
-        // The drilldown's tab shell — the person modal's tab-pair
-        // conventions (program-toggle pills, active state on the
-        // buttons, panels toggled via hidden, focus moves to the
-        // newly selected tab on switch) with tab semantics: the
-        // buttons are tabs, so the active state is aria-selected.
+        // The drilldown's tab shell — the person modal's exact
+        // pattern (personModalTabsMarkup): a labeled role="group" of
+        // program-toggle pills, the active state carried by
+        // aria-pressed plus the active class, panels toggled via
+        // hidden, focus moves to the newly selected tab on switch.
         function renderDrilldownTabsHtml() {
-            return '<div class="program-toggle club-stats-tabs" role="tablist" aria-label="Visning">'
-                + '<button type="button" role="tab" class="program-btn club-stats-tab-btn'
+            return '<div class="program-toggle club-stats-tabs" role="group" aria-label="Visning">'
+                + '<button type="button" class="program-btn club-stats-tab-btn'
                 + (activeTab === 'sammendrag' ? ' program-btn--active' : '')
-                + '" data-tab="sammendrag" aria-selected="' + (activeTab === 'sammendrag') + '">Sammendrag</button>'
-                + '<button type="button" role="tab" class="program-btn club-stats-tab-btn'
+                + '" data-tab="sammendrag" aria-pressed="' + (activeTab === 'sammendrag') + '">Sammendrag</button>'
+                + '<button type="button" class="program-btn club-stats-tab-btn'
                 + (activeTab === 'detaljert' ? ' program-btn--active' : '')
-                + '" data-tab="detaljert" aria-selected="' + (activeTab === 'detaljert') + '">Detaljert</button>'
+                + '" data-tab="detaljert" aria-pressed="' + (activeTab === 'detaljert') + '">Detaljert</button>'
                 + '</div>';
         }
 
@@ -1965,7 +1965,7 @@ var StandplassClubStats = (function () {
         }
 
         // Tab switching — the person modal's switchTab pattern: button
-        // classes + aria-selected, panels via hidden, plus the URL
+        // classes + aria-pressed, panels via hidden, plus the URL
         // sync through the page's param machinery (non-default only:
         // tab=detaljert; back to sammendrag deletes the param). Focus
         // moves to the newly selected tab (the summary-link
@@ -1977,7 +1977,7 @@ var StandplassClubStats = (function () {
             Array.prototype.forEach.call(contentEl.querySelectorAll('.club-stats-tab-btn'), function (b) {
                 var selected = b.getAttribute('data-tab') === activeTab;
                 b.classList.toggle('program-btn--active', selected);
-                b.setAttribute('aria-selected', String(selected));
+                b.setAttribute('aria-pressed', String(selected));
             });
             Array.prototype.forEach.call(contentEl.querySelectorAll('[data-club-tab-panel]'), function (p) {
                 p.hidden = p.getAttribute('data-club-tab-panel') !== activeTab;

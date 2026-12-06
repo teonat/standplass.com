@@ -1323,14 +1323,21 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
     var src = fs.readFileSync(
         path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
 
-    // Tab shell: Sammendrag/Detaljert buttons with tab semantics
-    // (aria-selected carries the active state).
+    // Tab shell: Sammendrag/Detaljert buttons — the person modal's
+    // group/pressed pattern (a labeled role="group" container,
+    // aria-pressed on the buttons), no ARIA tab semantics.
     assert.ok(src.indexOf('data-tab="sammendrag"') !== -1,
         'tab shell: the Sammendrag button renders');
     assert.ok(src.indexOf('data-tab="detaljert"') !== -1,
         'tab shell: the Detaljert button renders');
-    assert.ok(/data-tab="sammendrag"[^>]*aria-selected="/.test(src),
-        'tab shell: the tab buttons carry aria-selected');
+    assert.ok(/data-tab="sammendrag"[^>]*aria-pressed="/.test(src),
+        'tab shell: the tab buttons carry aria-pressed');
+    assert.ok(/club-stats-tabs" role="group" aria-label="/.test(src),
+        'tab shell: the container is a labeled group');
+    assert.ok(src.indexOf('role="tablist"') === -1 && src.indexOf('role="tab"') === -1,
+        'tab shell: no ARIA tab roles');
+    assert.ok(src.indexOf('aria-selected') === -1,
+        'tab shell: the active state is aria-pressed, not aria-selected');
 
     // The tab param: parsed with a sammendrag default — and only read
     // when a klubb param is present (the toplists view never reads or
