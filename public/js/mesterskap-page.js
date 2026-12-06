@@ -392,6 +392,27 @@ var StandplassMesterskapPage = (function () {
         };
     }
 
+    // Selections can outlive the year's item list (pick an øvelse in
+    // 2026, switch to a year without it): the count label says
+    // "1 valgt" but the panel offered nothing to uncheck — only Fjern
+    // alle reached it. Stale ids join the item list, ticked and labeled
+    // by the id (øvelse/klasse/krets ids are their display names) with
+    // the year noted, so the panel can always reach every selected id.
+    // Selecting them stays an OR-list no-op for the year (no rows
+    // carry them), and Merk alle including them changes nothing.
+    function mergeStaleItems(items, selected, yearLabel) {
+        var out = (items || []).slice();
+        var have = {};
+        out.forEach(function (it) { have[it.id] = true; });
+        (selected || []).forEach(function (id) {
+            if (!have[id]) {
+                out.push({ id: id, name: id + ' (ikke i ' + yearLabel + ')' });
+                have[id] = true;
+            }
+        });
+        return out;
+    }
+
     // Gren=alle merge: a failed branch fetch passes null and vanishes —
     // the other branch renders (both null → the page's failed-year card).
     function mergeMestereIndexes(indexes) {
@@ -773,11 +794,11 @@ var StandplassMesterskapPage = (function () {
                 selectAllBtn: root.getElementById('mesterskap-' + param + '-select'),
                 labelNone: labelAll,
                 getItems: function () {
-                    return itemsFn().map(function (n) {
+                    return mergeStaleItems(itemsFn().map(function (n) {
                         // strings pass through as {id, name}; objects
                         // (the mesterskapstype NM/DM/KM labels) as-is.
                         return typeof n === 'string' ? { id: n, name: n } : n;
-                    });
+                    }), filters[selKey], ar);
                 },
                 getSelected: function () { return filters[selKey]; },
                 onToggle: function (id, name, checked) {
@@ -1155,6 +1176,7 @@ var StandplassMesterskapPage = (function () {
         tableSpecFor: tableSpecFor,
         bareSpec: bareSpec,
         mergeMestereIndexes: mergeMestereIndexes,
+        mergeStaleItems: mergeStaleItems,
         stampGren: stampGren,
         regionDropdownsFor: regionDropdownsFor,
         regionFilterAvailability: regionFilterAvailability,

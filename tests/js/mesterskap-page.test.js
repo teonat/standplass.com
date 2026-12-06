@@ -541,4 +541,38 @@ assert.ok(renderTableBody.indexOf('tableSort = initialSortFor(rows);') !== -1,
 assert.ok(renderTableBody.indexOf('sortFitsSpec(tableSort, spec)') < renderTableBody.indexOf('StandplassDataTable.renderTable('),
     'the prune runs before the table renders');
 
+// ── mergeStaleItems: selections that outlived the year's item list ────
+// Pick an øvelse in 2026, switch to a year without it: the count label
+// says "1 valgt" but the panel listed nothing to uncheck (only Fjern
+// alle reached it). Stale ids join the list, ticked, labeled by the id
+// (øvelse/klasse ids are their display names) with the year noted.
+(function () {
+    var items = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+    var merged = MP.mergeStaleItems(items, ['a', 'ny øvelse'], 2021);
+    assert.ok(merged.length === 3, 'stale selected ids are appended to the list');
+    assert.ok(merged[2].id === 'ny øvelse' && merged[2].name === 'ny øvelse (ikke i 2021)',
+        'the stale entry is labeled by its id with the year noted');
+    assert.ok(merged[0].id === 'a' && merged[0].name === 'A',
+        'already-present items pass through untouched');
+    assert.ok(MP.mergeStaleItems(items, ['a'], 2021).length === 2,
+        'selected ids already in the list add nothing');
+    assert.ok(MP.mergeStaleItems(items, [], 2021).length === 2,
+        'an empty selection adds nothing');
+    assert.ok(MP.mergeStaleItems(items, null, 2021).length === 2,
+        'a null selection adds nothing');
+    assert.ok(MP.mergeStaleItems([], ['x'], 2021).length === 1,
+        'an empty item list still shows the stale selection');
+})();
+
+// And the wiring: wireDropdown's getItems merges stale selections, so
+// the panel can always reach every selected id.
+(function () {
+    var src = fs.readFileSync(__dirname + '/../../public/js/mesterskap-page.js', 'utf8');
+    var idx = src.indexOf('function wireDropdown');
+    assert.ok(idx >= 0, 'wireDropdown found');
+    assert.ok(src.indexOf('mergeStaleItems(', idx) !== -1
+        && src.indexOf('mergeStaleItems(', idx) < src.indexOf('function ensureFilterBar', idx),
+        'wireDropdown merges stale selections into the picker items');
+})();
+
 console.log('mesterskap-page.test.js: all assertions passed');
