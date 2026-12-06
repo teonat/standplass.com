@@ -1287,6 +1287,14 @@ var StandplassClubStats = (function () {
         var statusEl = id('-status');
         var titleEl = id('-title');
         var leadEl = id('-lead');
+        // The drilldown's tab shell lives here — a fixed home between
+        // the title/lead block and the filter bar, so switching tabs
+        // (which toggles the filter bar) never moves it. renderDrilldown
+        // fills/unhides it; renderToplists (and the not-found fallback
+        // through it) clears/hides it. The element itself is never
+        // replaced, so the delegated tab-click listener on it survives
+        // every re-render.
+        var tabsEl = id('-tabs');
 
         // ── Modals ─────────────────────────────────────────────────────
         // Competition detail: the shared dialog host (same one stevner
@@ -1710,6 +1718,10 @@ var StandplassClubStats = (function () {
             // (Detaljert-only controls); every path back to the
             // toplists — the not-found fallback — must restore it.
             filtersEl.style.display = '';
+            // Leaving the drilldown also empties and hides the tab
+            // shell's fixed home (the same not-found-fallback rule).
+            tabsEl.innerHTML = '';
+            tabsEl.hidden = true;
 
             var stats = getStatsForYear(activeYear, activeProgram);
             var prevYear = activeYear - 1;
@@ -1970,11 +1982,13 @@ var StandplassClubStats = (function () {
         // tab=detaljert; back to sammendrag deletes the param). Focus
         // moves to the newly selected tab (the summary-link
         // interception path needs it — its own panel hides under the
-        // switch), and Detaljert's controls follow the tab.
+        // switch), and Detaljert's controls follow the tab. The buttons
+        // live in tabsEl (the fixed home above the filter bar); the
+        // panels stay in contentEl.
         function switchDrilldownTab(tab) {
             activeTab = tab === 'detaljert' ? 'detaljert' : 'sammendrag';
             setUrlParam('tab', activeTab === 'detaljert' ? 'detaljert' : null);
-            Array.prototype.forEach.call(contentEl.querySelectorAll('.club-stats-tab-btn'), function (b) {
+            Array.prototype.forEach.call(tabsEl.querySelectorAll('.club-stats-tab-btn'), function (b) {
                 var selected = b.getAttribute('data-tab') === activeTab;
                 b.classList.toggle('program-btn--active', selected);
                 b.setAttribute('aria-pressed', String(selected));
@@ -1983,7 +1997,7 @@ var StandplassClubStats = (function () {
                 p.hidden = p.getAttribute('data-club-tab-panel') !== activeTab;
             });
             filtersEl.style.display = activeTab === 'detaljert' ? '' : 'none';
-            var focusBtn = contentEl.querySelector('.club-stats-tab-btn[data-tab="' + activeTab + '"]');
+            var focusBtn = tabsEl.querySelector('.club-stats-tab-btn[data-tab="' + activeTab + '"]');
             if (focusBtn) { focusBtn.focus(); }
         }
 
@@ -2136,13 +2150,16 @@ var StandplassClubStats = (function () {
             // absent from THIS view (an empty card renders no table and
             // leaves its key unwired) can't crash the next switch.
             destroyWires(drilldownWires);
-            // The tab shell wraps the drilldown: Detaljert carries the
+            // The tab shell lives in its own container above the
+            // filter bar (its fixed home — filled and unhidden here),
+            // so switching tabs never moves it. Detaljert carries the
             // existing content unmodified (the year selector and every
             // existing control live inside it), Sammendrag is the
             // klubbkort summary. hidden is set per activeTab so a
             // re-render keeps the user's tab.
-            contentEl.innerHTML = renderDrilldownTabsHtml()
-                + '<div class="club-stats-tab-panel" data-club-tab-panel="sammendrag"'
+            tabsEl.innerHTML = renderDrilldownTabsHtml();
+            tabsEl.hidden = false;
+            contentEl.innerHTML = '<div class="club-stats-tab-panel" data-club-tab-panel="sammendrag"'
                 + (activeTab === 'sammendrag' ? '' : ' hidden') + '></div>'
                 + '<div class="club-stats-tab-panel" data-club-tab-panel="detaljert"'
                 + (activeTab === 'detaljert' ? '' : ' hidden') + '>'
@@ -2341,26 +2358,29 @@ var StandplassClubStats = (function () {
             if (refocus) { refocus.focus(); }
         });
 
-        // Drilldown tabs + the summary panel's link: one delegated
-        // listener for both (the metric-toggle/top3-mode pattern — the
-        // shell markup is replaced on every drilldown re-render, so
+        // Drilldown tabs + the summary panel's link: the tab buttons
+        // live in tabsEl (their fixed home above the filter bar), the
+        // summary link inside contentEl — one delegated listener on
+        // each container, registered once here (the metric-toggle /
+        // top3-mode pattern — re-renders only replace innerHTML, so
         // per-render bindings would be lost and listener adds would
-        // stack). Both targets exist only in the drilldown DOM, so the
-        // toplists view never reaches either branch. The summary's
-        // "Se hele klubbstatistikken" link points back at this same
-        // page's default tab — a loop — so a click on it inside the
-        // Sammendrag panel switches to Detaljert instead of navigating
-        // (preventDefault + the same tab-switch path + tab param sync).
+        // stack). The summary's "Se hele klubbstatistikken" link points
+        // back at this same page's default tab — a loop — so a click
+        // on it inside the Sammendrag panel switches to Detaljert
+        // instead of navigating (preventDefault + the same tab-switch
+        // path + tab param sync).
+        tabsEl.addEventListener('click', function (e) {
+            if (!e.target.closest) { return; }
+            var tabBtn = e.target.closest('.club-stats-tab-btn');
+            if (tabBtn) { switchDrilldownTab(tabBtn.getAttribute('data-tab')); }
+        });
         contentEl.addEventListener('click', function (e) {
             if (!e.target.closest) { return; }
             var summaryLink = e.target.closest('a.club-summary-link');
             if (summaryLink && summaryLink.closest('[data-club-tab-panel="sammendrag"]')) {
                 e.preventDefault();
                 switchDrilldownTab('detaljert');
-                return;
             }
-            var tabBtn = e.target.closest('.club-stats-tab-btn');
-            if (tabBtn) { switchDrilldownTab(tabBtn.getAttribute('data-tab')); }
         });
 
         function top3Handlers() {
