@@ -1125,9 +1125,17 @@ var StandplassClubStats = (function () {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
                     // A dot near the axis would put its below-label on
-                    // top of the year ticks (~12px below the plot
+                    // the year ticks (~12px below the plot
                     // bottom) — never lower than 2px above the axis.
                     labelY = Math.min(labelY, H - PB - 2);
+                    // …but a dot at that clamp line leaves the clamped
+                    // label on the dot itself (an 8px-font label needs
+                    // ~11px of clearance below its dot). When below
+                    // can't fit, the label flips above its dot: the
+                    // pair's upper dot sits well clear whenever the
+                    // lower one hugs the axis, so its above-label is
+                    // far from the flipped one.
+                    if (labelY - d.y < 11) { labelY = d.y - 8; }
                     lastBelowY = labelY;
                 }
                 labels += '<text x="' + d.x.toFixed(1) + '" y="' + labelY.toFixed(1)

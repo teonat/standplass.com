@@ -453,6 +453,49 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     });
 })();
 
+// A below-label that the axis clamp pulls onto its own dot flips ABOVE the
+// dot instead. Real-data shape (a felt-dominant club's Unike skyttere in
+// "alle" view): felt ~40, bane ~3 on the 0-based scale puts the bane dots
+// ~8px above the axis, and a label clamped to 2px above the axis lands on
+// the dot — an 8px-font label needs ≥11px of clearance below its dot.
+(function () {
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 43 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
+    ], { title: 'Squash' });
+    var dots = [], labels = [];
+    (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+        dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
+                    color: /fill="([^"]+)"/.exec(m)[1] });
+    });
+    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+        labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
+                     color: /fill="([^"]+)"/.exec(m)[1] });
+    });
+    dots.forEach(function (d) {
+        var l = labels.filter(function (t) { return Math.abs(t.x - d.x) < 0.05 && t.color === d.color; })[0];
+        assert.ok(l, 'label found for dot at x=' + d.x + ' (' + d.color + ')');
+        var gap = l.y - d.y;
+        assert.ok(gap <= -5 || gap >= 11,
+            'label clears its dot: ' + gap.toFixed(1) + 'px from dot center (either ≥5 above or ≥11 below)');
+    });
+    // The flip must not over-trigger: a lower series whose below-label
+    // fits (dot well off the axis) keeps it below the dot.
+    var svg2 = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 50 }, { year: 2022, value: 52 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 42 }] }
+    ], { title: 'Squash - fits below' });
+    (svg2.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+        if (!/fill="var\(--chart-blue\)"/.test(m)) { return; }
+        var dx = Number(/cx="([0-9.]+)"/.exec(m)[1]), dy = Number(/cy="([0-9.]+)"/.exec(m)[1]);
+        var l2 = (svg2.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || [])
+            .filter(function (t) { return /fill="var\(--chart-blue\)"/.test(t) && Math.abs(Number(/ x="([0-9.]+)"/.exec(t)[1]) - dx) < 0.05; })[0];
+        assert.ok(l2, 'fitting label found');
+        var gap2 = Number(/ y="([0-9.]+)"/.exec(l2)[1]) - dy;
+        assert.ok(gap2 >= 11, 'a below-label that fits stays below its dot (' + gap2.toFixed(1) + 'px)');
+    });
+})();
+
 // Single series with < 2 points → message
 var shortSeries = [{ label: 'Felt', color: 'red', points: [{ year: 2025, value: 5 }] }];
 assert.ok(CS.renderMultiSeriesChart(shortSeries).indexOf('Ikke nok data') !== -1, 'short series → message');
