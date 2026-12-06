@@ -496,6 +496,32 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     });
 })();
 
+// destroyWires: teardown for a wire-handle map. A card absent from the
+// last render leaves its key null (nothing re-wired it), and
+// Object.keys() still returns null-valued keys — an unguarded
+// destroy() on a stale null is the program-switch crash where the
+// buttons update but the content never re-renders (the render throws
+// before the innerHTML swap). Handles are destroyed exactly once,
+// nulls are skipped, and the map ends EMPTY (keys deleted, not nulled)
+// so a second pass is a no-op.
+(function () {
+    var destroyed = [];
+    var map = {
+        'mest-aktive': { destroy: function () { destroyed.push('mest-aktive'); } },
+        'arrangerte-stevner': null, // absent from the last render
+        'klassefordeling': { destroy: function () { destroyed.push('klassefordeling'); } }
+    };
+    CS.destroyWires(map);
+    assert.ok(destroyed.indexOf('mest-aktive') !== -1 && destroyed.indexOf('klassefordeling') !== -1,
+        'live handles are destroyed');
+    assert.ok(destroyed.length === 2, 'null entries are skipped, never called');
+    assert.ok(Object.keys(map).length === 0, 'the map is empty afterwards (keys deleted, not nulled)');
+    CS.destroyWires(map); // second pass over the emptied map
+    assert.ok(true, 'a second pass is a no-op (no throw)');
+    CS.destroyWires(null); // a never-initialized map
+    assert.ok(true, 'a null map is a no-op (no throw)');
+})();
+
 // Single series with < 2 points → message
 var shortSeries = [{ label: 'Felt', color: 'red', points: [{ year: 2025, value: 5 }] }];
 assert.ok(CS.renderMultiSeriesChart(shortSeries).indexOf('Ikke nok data') !== -1, 'short series → message');
@@ -1491,12 +1517,22 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'the surgical render is a bare table from the recorded spec');
     // The picker's document-level outside-click listener outlives the
     // innerHTML replacement — initial wirings are tracked and destroyed
-    // (the top3Wire/drilldownWires rule); the surgical re-wire tracks
-    // nothing (its listener dies with the table element it replaces).
-    assert.ok(src.indexOf('toplistWires[wid].destroy()') !== -1,
-        'renderToplists destroys the tracked toplist picker wirings');
+    // via destroyWires (the top3Wire/drilldownWires rule, now a shared
+    // helper): it must DELETE keys, not null them. A card absent from
+    // the last render leaves its key null (nothing re-wires it), and
+    // Object.keys() still returns null-valued keys — an unguarded
+    // destroy() on a stale null throws mid-render, freezing the page
+    // after the buttons/URL already updated (the program-switch crash).
+    // The surgical re-wire tracks nothing (its listener dies with the
+    // table element it replaces).
+    assert.ok(src.indexOf('destroyWires(toplistWires);') !== -1,
+        'renderToplists tears down the tracked toplist picker wirings via destroyWires');
+    assert.ok(src.indexOf('destroyWires(drilldownWires);') !== -1,
+        'renderDrilldown tears down its wirings via destroyWires too');
     assert.ok(src.indexOf('toplistWires[tid] = wire;') !== -1,
         'initial wires are tracked for destroy; surgical re-wires are not');
+    assert.ok(src.indexOf('drilldownWires[wid].destroy();') === -1 && src.indexOf('toplistWires[wid].destroy();') === -1,
+        'no raw map destroy loops remain (the null-key crash shape)');
 })();
 
 console.log('club-stats.test.js: all tests passed');

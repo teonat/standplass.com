@@ -150,6 +150,20 @@ var StandplassClubStats = (function () {
         return series;
     }
 
+    // Teardown for a wire-handle map (toplistWires/drilldownWires). A
+    // card absent from the last render leaves its key null (nothing
+    // re-wired it), and Object.keys() still returns null-valued keys —
+    // an unguarded destroy() on a stale null throws mid-render, which
+    // kills the re-render after the URL/buttons already updated (the
+    // program-switch freeze). Handles are destroyed, nulls skipped,
+    // keys DELETED so every pass over a torn-down map is a no-op.
+    function destroyWires(map) {
+        Object.keys(map || {}).forEach(function (wid) {
+            if (map[wid]) { map[wid].destroy(); }
+            delete map[wid];
+        });
+    }
+
     function renderMetricToggleHtml(activeMetric) {
         return '<div class="program-toggle" role="group" aria-label="Vis i graf">'
             + CLUB_CHART_METRICS.map(function (m) {
@@ -1836,14 +1850,8 @@ var StandplassClubStats = (function () {
             // Leaving the drilldown: the top-3 wire (if any) dies with its
             // DOM except the picker's outside-click listener — destroy it.
             if (top3Wire) { top3Wire.destroy(); top3Wire = null; }
-            Object.keys(drilldownWires).forEach(function (wid) {
-                drilldownWires[wid].destroy();
-                drilldownWires[wid] = null;
-            });
-            Object.keys(toplistWires).forEach(function (wid) {
-                toplistWires[wid].destroy();
-                toplistWires[wid] = null;
-            });
+            destroyWires(drilldownWires);
+            destroyWires(toplistWires);
             titleEl.textContent = 'Klubbstatistikk';
             leadEl.innerHTML = 'Topplister og statistikk for skytteklubber. '
                 + 'Data fra skyting.no – kun pistol og revolver (feltskyting og baneskyting).';
@@ -2020,7 +2028,7 @@ var StandplassClubStats = (function () {
             // replaces, so it tracks nothing.
             if (initialWire && toplistWires[tid]) {
                 toplistWires[tid].destroy();
-                toplistWires[tid] = null;
+                delete toplistWires[tid];
             }
             var wire = StandplassDataTable.wireTable(root, tid, wireSpec, {
                 onSortChange: function (sort) {
@@ -2195,11 +2203,10 @@ var StandplassClubStats = (function () {
             // The old wires' pickers attached listeners beyond their DOM
             // (outside-click) — destroy them before the swap, exactly as
             // renderToplists does for top3Wire. wireDrilldownTables then
-            // re-wires from scratch.
-            Object.keys(drilldownWires).forEach(function (wid) {
-                drilldownWires[wid].destroy();
-                drilldownWires[wid] = null;
-            });
+            // re-wires from scratch. destroyWires deletes keys, so a card
+            // absent from THIS view (an empty card renders no table and
+            // leaves its key unwired) can't crash the next switch.
+            destroyWires(drilldownWires);
             contentEl.innerHTML = summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote;
             wireTop3();
             wireDrilldownTables();
@@ -2566,6 +2573,7 @@ var StandplassClubStats = (function () {
         normalizeClubChartMetric: normalizeClubChartMetric,
         chartProgramLabel: chartProgramLabel,
         seriesForProgram: seriesForProgram,
+        destroyWires: destroyWires,
         renderMetricToggleHtml: renderMetricToggleHtml,
         createAgeSeriesCache: createAgeSeriesCache,
         renderLineChart: renderLineChart,
