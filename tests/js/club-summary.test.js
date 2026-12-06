@@ -323,10 +323,12 @@ assert.ok(personHtml.indexOf('<li class="person-summary-level">Grovfelt: B (2023
 assert.ok(personHtml.indexOf('Klasseføring er utledet fra resultater — kan avvike fra offisiell klasseføring') !== -1, 'inference footnote inside the startkort section');
 
 // Personlige rekorder: pb rows under their own heading, always
-// carrying their year.
+// carrying their year — with the since-2021 disclaimer inside the
+// section (owner note round 2: actual PBs may predate our data).
 assert.ok(personHtml.indexOf('person-summary-section-title">Personlige rekorder</h3>') !== -1, 'personlige rekorder section title');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">25m finpistol: 577 (2024)</li>') !== -1, 'pb row with year');
 assert.ok(personHtml.indexOf('<li class="person-summary-level">50m fripistol: 512 (2023)</li>') !== -1, 'second pb row with year');
+assert.ok(personHtml.indexOf('Rekordene gjelder resultater siden 2021') !== -1, 'the since-2021 disclaimer sits in the personlige rekorder section');
 
 // Utfall: individual DNS/DNF/DSQ counts, only statuses present, the
 // line omitted for persons without any.

@@ -283,6 +283,9 @@ var StandplassClubSummary = (function () {
     // value).
 
     var KF_FOOTNOTE = 'Klasseføring er utledet fra resultater — kan avvike fra offisiell klasseføring';
+    // Owner note round 2: the PBs are best-since-2021, not lifetime
+    // records — the summary must say so.
+    var PB_FOOTNOTE = 'Rekordene gjelder resultater siden 2021 — faktiske personlige rekorder kan være bedre';
 
     // `Finfelt: A` — the season suffix appears only when the sesong
     // is older than the current season.
@@ -329,6 +332,7 @@ var StandplassClubSummary = (function () {
         return '<div class="person-summary-section">'
             + '<h3 class="person-summary-section-title">Personlige rekorder</h3>'
             + '<ul class="person-summary-levels-list">' + pbRows.join('') + '</ul>'
+            + '<p class="person-summary-footnote">' + esc(PB_FOOTNOTE) + '</p>'
             + '</div>';
     }
 
