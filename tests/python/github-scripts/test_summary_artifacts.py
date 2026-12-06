@@ -1286,6 +1286,12 @@ class BuildClubsArtifactTest(unittest.TestCase):
             'aar': {'2024': {'felt': 0, 'bane': 1},
                     '2025': {'felt': 2, 'bane': 1},
                     '2026': {'felt': 3, 'bane': 0}},
+            # The same years as aar, unique persons per branch:
+            # 2024 bane p1; 2025 felt p2+p3 and bane p2; 2026 felt
+            # p1+p2+p5, bane none.
+            'aarUnike': {'2024': {'felt': 0, 'bane': 1},
+                         '2025': {'felt': 2, 'bane': 1},
+                         '2026': {'felt': 3, 'bane': 0}},
             # One team podium — the club counts it once, not once
             # per member row.
             'medaljer': {'gull': 0, 'solv': 1, 'bronse': 0,
@@ -1310,6 +1316,7 @@ class BuildClubsArtifactTest(unittest.TestCase):
             'w12': {'aktive': 1, 'starter': 1, 'topp3': 1},
             'tot': {'aktive': 1, 'starter': 1, 'topp3': 1},
             'aar': {'2026': {'felt': 0, 'bane': 1}},
+            'aarUnike': {'2026': {'felt': 0, 'bane': 1}},
             'medaljer': {'gull': 1, 'solv': 0, 'bronse': 0,
                          'felt': 1, 'bane': 0,
                          'nm': {'i': 0, 'l': 0},
@@ -1324,6 +1331,7 @@ class BuildClubsArtifactTest(unittest.TestCase):
             'w12': {'aktive': 0, 'starter': 0, 'topp3': 0},
             'tot': {'aktive': 0, 'starter': 0, 'topp3': 0},
             'aar': {},
+            'aarUnike': {},
             'medaljer': {'gull': 0, 'solv': 0, 'bronse': 1,
                          'felt': 1, 'bane': 0,
                          'nm': {'i': 1, 'l': 0},
@@ -1428,6 +1436,41 @@ class BuildClubsArtifactTest(unittest.TestCase):
         # split — zeros, never missing keys.
         self.assertEqual(club['medaljer']['felt'], 0)
         self.assertEqual(club['medaljer']['bane'], 0)
+
+    def test_aar_unike_counts_unique_persons_per_year_and_branch(self):
+        # aarUnike mirrors aar's shape but counts UNIQUE persons per
+        # year per branch (the drilldown chart's per-branch uniques
+        # semantics): two felt starts are one felt shooter, a person
+        # active in both branches counts in both series, and a row
+        # without a personId counts starter but never a unique.
+        entries = [
+            # p1: two felt starts 2024 — one unique felt shooter.
+            artifact_entry('p1', '2024-05-01', 2024, 'felt',
+                           name='A', position=1, score=90.0, compId='c1'),
+            artifact_entry('p1', '2024-06-01', 2024, 'felt',
+                           name='A', position=2, score=91.0, compId='c2'),
+            # The same person in bane 2024 — counted in BOTH branches
+            # for that year (not unioned across them).
+            artifact_entry('p1', '2024-07-01', 2024, 'bane',
+                           name='A', discipline='T96 fin',
+                           position=3, score=180.0, compId='c3'),
+            # No personId: starter and aar grow, aarUnike does not.
+            artifact_entry(None, '2024-08-01', 2024, 'felt',
+                           name='U', position=4, score=70.0, compId='c4'),
+            # A second shooter, felt 2025 only — bane stays 0 that
+            # year (the key pair is always present for a lived year).
+            artifact_entry('p2', '2025-05-01', 2025, 'felt',
+                           name='B', position=5, score=80.0, compId='c5'),
+        ]
+        artifact = build_clubs_artifact(entries, [], [], [], self.today)
+        club = artifact['klubber']['Klub A']
+        self.assertEqual(club['aarUnike'], {
+            '2024': {'felt': 1, 'bane': 1},
+            '2025': {'felt': 1, 'bane': 0},
+        })
+        # The starter counts behind the same rows: three felt starts
+        # (two for p1, one personless) and one bane start in 2024.
+        self.assertEqual(club['aar']['2024'], {'felt': 3, 'bane': 1})
 
     def test_team_medals_count_once_per_podium_per_club(self):
         # Three distinct kmLag gull podiums for Klub T in 2026 — two

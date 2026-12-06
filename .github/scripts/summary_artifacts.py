@@ -679,8 +679,9 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
     having arranged nothing.
 
     Club entry: {'w12': {'aktive', 'starter', 'topp3'}, 'tot': same,
-    'aar': {'<season>': {'felt': n, 'bane': n}}, 'medaljer': <medals
-    shape + felt/bane>, 'arrangert': {'w12': n, 'tot': n},
+    'aar': {'<season>': {'felt': n, 'bane': n}}, 'aarUnike': same
+    shape with unique persons per year per branch, 'medaljer':
+    <medals shape + felt/bane>, 'arrangert': {'w12': n, 'tot': n},
     'topp3aktive': [{'navn', 'starter'}] <= 3, 'topp3aktiveTot':
     same shape over tot.starter}. aktive = distinct personIds with
     >= 1 entry (in window for w12, ever for tot; rows without a
@@ -720,6 +721,7 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
                 'w12': {'aktive': set(), 'starter': 0, 'topp3': 0},
                 'tot': {'aktive': set(), 'starter': 0, 'topp3': 0},
                 'aar': {},
+                'aarUnike': {},
                 'medaljer': medals,
             }
         return clubs[club]
@@ -758,6 +760,13 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
         by_year = club_stats['aar'].setdefault(
             str(entry['season']), {'felt': 0, 'bane': 0})
         by_year[entry['branch']] += 1
+        if person:
+            # Unique shooters per year per branch (the drilldown
+            # chart's per-branch uniques): a person active in both
+            # branches counts in both, personless rows never do.
+            unike_year = club_stats['aarUnike'].setdefault(
+                str(entry['season']), {'felt': set(), 'bane': set()})
+            unike_year[entry['branch']].add(person)
         note_person(tot_persons.setdefault(club, {}), entry)
         if fra <= entry['date'] <= til:
             club_stats['w12']['starter'] += 1
@@ -806,6 +815,8 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
                     'starter': club_stats['tot']['starter'],
                     'topp3': club_stats['tot']['topp3']},
             'aar': club_stats['aar'],
+            'aarUnike': {year: {'felt': len(by['felt']), 'bane': len(by['bane'])}
+                         for year, by in club_stats['aarUnike'].items()},
             'medaljer': club_stats['medaljer'],
             'arrangert': arrangert.get(
                 normalize_club(club), {'w12': 0, 'tot': 0}),
