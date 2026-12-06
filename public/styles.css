@@ -1052,7 +1052,14 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    right: 0;
+    /* Content-width like .checkbox-dropdown-panel: pinned to the input
+       (left+right: 0) the list wrapped long club/region names onto
+       several lines. Never narrower than the input, capped for the
+       viewport. */
+    right: auto;
+    width: max-content;
+    min-width: max(180px, 100%);
+    max-width: min(24rem, calc(100vw - 2rem));
     background: var(--surface-card);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
