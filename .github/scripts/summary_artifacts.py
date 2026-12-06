@@ -19,7 +19,11 @@ Everything the summary generator builds starts from two ideas:
   sidecars, not results) and yields one dict per result row, with the
   person resolved to their canonical id via
   public/data/person-aliases.json (merged skyting.no accounts keep
-  their old id on historical rows).
+  their old id on historical rows). dedupe_entries() then collapses
+  rows sharing a result identity (compId, personId, discipline,
+  class, score, position) — a championship listed in both branch
+  files is one set of rows — and main() feeds the deduped walk to
+  everything downstream (comps, bands, validity, both builders).
 
 - Comp validity + entry percentages: group_by_comp() folds the flat
   entries into one dict per (compId, discipline) carrying the comp's
@@ -211,6 +215,31 @@ def iter_entries(data_dir, alias_map):
                     }
 
 
+def dedupe_entries(entries):
+    """Yield each distinct result row once, collapsing entries that
+    share the result identity (compId, personId, discipline, class,
+    score, position) — first occurrence wins.
+
+    A competition listed in both the felt and the bane year file
+    (several real comps are) and rows duplicated inside a single
+    file carry identical result rows; everything downstream of the
+    walk must see each of them exactly once, so main() feeds its
+    entries through this. Two rows for the same person in the same
+    comp and øvelse with a different score or position — a genuine
+    double registration — keep their distinct identities and stay
+    two rows. Deterministic: the collapse keeps the walk's first
+    occurrence (felt before bane, years ascending)."""
+    seen = set()
+    for entry in entries:
+        identity = (entry['compId'], entry['personId'],
+                    entry['discipline'], entry['class'],
+                    entry['score'], entry['position'])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        yield entry
+
+
 def _nearest_rank(sorted_values, pct):
     """Nearest-rank percentile of ascending-sorted values: the value
     at 1-based rank ceil(pct/100 × n) — the smallest value at or below
@@ -259,7 +288,10 @@ def derive_plausibility_bands(comps):
 
     Non-ladder disciplines never get bands, False-flagged comps and
     comps without a best never contribute, and a ladder discipline
-    left with no values gets no band."""
+    left with no values gets no band. A non-positive best (junk
+    zero-valued comps exist) contributes nothing either — comp_is_valid
+    rejects such comps, and they must not pull lo down and let other
+    low-best comps through."""
     bests = {}
     for comp in comps:
         if not comp['klassefoerende']:
@@ -267,7 +299,7 @@ def derive_plausibility_bands(comps):
         discipline = comp['discipline']
         if discipline not in LADDER_DISCIPLINES:
             continue
-        if comp['best'] is None:
+        if comp['best'] is None or comp['best'] <= 0:
             continue
         bests.setdefault(discipline, []).append(comp['best'])
     bands = {}
@@ -811,7 +843,11 @@ def main(argv=None):
     today = datetime.datetime.now(datetime.timezone.utc).date()
     alias_map = load_alias_map(
         os.path.join(args.data_dir, 'person-aliases.json'))
-    entries = list(iter_entries(args.data_dir, alias_map))
+    # One distinct row per result identity — a comp listed in both
+    # branch files (and rows duplicated inside one file) must count
+    # once everywhere downstream.
+    entries = list(dedupe_entries(
+        iter_entries(args.data_dir, alias_map)))
     comps = group_by_comp(entries)
     bands = derive_plausibility_bands(comps)
     attach_pct(comps)

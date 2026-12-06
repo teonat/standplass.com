@@ -33,6 +33,7 @@ from summary_artifacts import (
     canonical,
     classify_discipline,
     comp_is_valid,
+    dedupe_entries,
     derive_plausibility_bands,
     empty_medals,
     group_by_comp,
@@ -272,6 +273,94 @@ class IterEntriesTest(unittest.TestCase):
         self.assertEqual(bane['compTitle'], 'Banestevne')
 
 
+class DedupeEntriesTest(unittest.TestCase):
+    def setUp(self):
+        # One comp cross-listed in the felt and the bane year file
+        # (7 real comps are), one row duplicated inside the felt file
+        # itself, and one person's genuine double registration in a
+        # single comp/øvelse — the three shapes dedupe_entries must
+        # tell apart.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        felt = os.path.join(self.root, 'felt')
+        bane = os.path.join(self.root, 'bane')
+        os.makedirs(felt)
+        os.makedirs(bane)
+        comp = {'id': 'c-shared', 'title': 'Delt stevne',
+                'startDate': '2025-07-01T00:00:00',
+                'applicableForClassification': True,
+                'results': [
+                    # Cross-listed: verbatim in the bane year file
+                    # too (personId through the alias map).
+                    {'personId': 'old', 'name': 'Anne', 'club': 'Klub A',
+                     'discipline': 'Finfelt', 'class': 'B',
+                     'position': 1, 'score': 100.0},
+                    # Duplicated inside this one file: identical row
+                    # twice.
+                    {'personId': 'p2', 'name': 'Britt', 'club': 'Klub A',
+                     'discipline': 'Finfelt', 'class': 'B',
+                     'position': 2, 'score': 90.0},
+                    {'personId': 'p2', 'name': 'Britt', 'club': 'Klub A',
+                     'discipline': 'Finfelt', 'class': 'B',
+                     'position': 2, 'score': 90.0},
+                    # A genuine double registration: same person,
+                    # same comp and øvelse, different scores.
+                    {'personId': 'p3', 'name': 'Cecilie',
+                     'club': 'Klub B', 'discipline': 'Finfelt',
+                     'class': 'C', 'position': 5, 'score': 80.0},
+                    {'personId': 'p3', 'name': 'Cecilie',
+                     'club': 'Klub B', 'discipline': 'Finfelt',
+                     'class': 'C', 'position': 4, 'score': 85.0},
+                ]}
+        with open(os.path.join(felt, '2025.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2025, 'competitions': [comp]}, f)
+        with open(os.path.join(bane, '2025.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2025,
+                       'competitions': [dict(
+                           comp, results=comp['results'][:1])]}, f)
+        alias_path = os.path.join(self.root, 'person-aliases.json')
+        with open(alias_path, 'w', encoding='utf-8') as f:
+            json.dump({'aliases': {'old': 'new'}, 'rejected': []}, f)
+        self.alias_map = load_alias_map(alias_path)
+
+    def _deduped(self):
+        return list(dedupe_entries(
+            iter_entries(self.root, self.alias_map)))
+
+    def test_cross_listed_comp_yields_each_row_once(self):
+        # The same comp listed in both a felt and a bane year file
+        # with identical rows: each row yields exactly once, and the
+        # survivor is the walk's first occurrence (felt before bane,
+        # years ascending) — deterministic.
+        raw = list(iter_entries(self.root, self.alias_map))
+        self.assertEqual(len(raw), 6)
+        rows = [e for e in self._deduped() if e['personId'] == 'new']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['branch'], 'felt')
+
+    def test_row_duplicated_inside_one_file_yields_once(self):
+        rows = [e for e in self._deduped() if e['personId'] == 'p2']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['score'], 90.0)
+
+    def test_double_registration_with_different_scores_stays(self):
+        # Two rows for the same person in the same comp/øvelse with
+        # different scores are genuinely distinct results — they stay
+        # two rows.
+        rows = [e for e in self._deduped() if e['personId'] == 'p3']
+        self.assertEqual(sorted(r['score'] for r in rows), [80.0, 85.0])
+
+    def test_dedupe_leaves_four_distinct_rows(self):
+        # 6 raw rows, 4 distinct identities: the cross-listed p1,
+        # the in-file-duplicated p2 and the two double-registration
+        # p3 rows, in walk order.
+        self.assertEqual([e['personId'] for e in self._deduped()],
+                         ['new', 'p2', 'p3', 'p3'])
+
+
 class GroupByCompTest(unittest.TestCase):
     def test_one_dict_per_comp_and_discipline(self):
         entries = [
@@ -356,6 +445,18 @@ class DerivePlausibilityBandsTest(unittest.TestCase):
                                       klassefoerende=False)]
         self.assertEqual(derive_plausibility_bands(false_flagged), {})
         self.assertEqual(derive_plausibility_bands([]), {})
+
+    def test_zero_best_true_flagged_comp_never_lowers_lo(self):
+        # A True-flagged comp with best 0.0 is junk data that
+        # comp_is_valid already rejects — it must not shape the band
+        # either: including the zero moves Grovfelt's lo down and
+        # lets other low-best comps validate (4 real True-flagged
+        # Grovfelt comps have best 0.0).
+        comps = [one_row_comp('gf-zero', 'Grovfelt', 0.0),
+                 one_row_comp('gf-a', 'Grovfelt', 200.0),
+                 one_row_comp('gf-b', 'Grovfelt', 300.0)]
+        bands = derive_plausibility_bands(comps)
+        self.assertEqual(bands['Grovfelt'], {'lo': 200.0, 'hi': 375.0})
 
 
 class CompIsValidTest(unittest.TestCase):
@@ -1274,6 +1375,41 @@ class MainTest(unittest.TestCase):
         self.assertIn('bytes', out)
         self.assertIn('unknown discipline names', out)
         self.assertIn("{'': 1}", out)
+
+    def test_main_dedupes_cross_listed_comps(self):
+        # The same comp cross-listed in a felt and a bane year file
+        # with verbatim rows (7 real comps are): main()'s pipeline
+        # dedupes before any consumer sees the rows, so each row
+        # counts once everywhere — the alias map resolves 'old' to
+        # 'new' in both listings first, making the identities equal.
+        with open(os.path.join(self.root, 'bane', '2026.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2026, 'competitions': [{
+                'id': 'c-felt', 'title': 'Feltstevne',
+                'startDate': '2026-07-01T10:00:00',
+                'applicableForClassification': True,
+                'results': [
+                    {'personId': 'old', 'name': 'Ola Nordmann',
+                     'club': 'Klub A', 'discipline': 'Finfelt',
+                     'class': 'B', 'position': 3, 'score': 92.0},
+                    {'personId': 'p2', 'name': 'Kari Nordmann',
+                     'club': 'Klub B', 'discipline': '',
+                     'class': 'A', 'position': 1, 'score': 10.0},
+                ]}]}, f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(['--data-dir', self.root, '--out-dir', self.out_dir])
+        with open(os.path.join(self.out_dir, 'klubber.json'),
+                  encoding='utf-8') as f:
+            clubs = json.load(f)['klubber']
+        with open(os.path.join(self.out_dir, 'personer.json'),
+                  encoding='utf-8') as f:
+            persons = json.load(f)['personer']
+        # Klub A and the 'new' person: the row once — not once per
+        # listing.
+        self.assertEqual(clubs['Klub A']['tot'],
+                         {'aktive': 1, 'starter': 1, 'topp3': 1})
+        self.assertEqual(persons['new']['tot'],
+                         {'starter': 1, 'seiere': 0})
 
 
 if __name__ == '__main__':
