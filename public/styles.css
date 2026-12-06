@@ -907,8 +907,15 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    right: 0;
-    min-width: 180px;
+    /* Content-width, not button-width: filter-bar buttons sit in
+       narrow groups, and a panel pinned to the button (left+right: 0)
+       wrapped nearly every option onto its own lines. Never narrower
+       than the trigger, capped for the viewport — anchored left (the
+       table pickers' anchor flips to the right edge below). */
+    right: auto;
+    width: max-content;
+    min-width: max(180px, 100%);
+    max-width: min(24rem, calc(100vw - 2rem));
     background: var(--surface-card);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
@@ -2064,7 +2071,7 @@ th[aria-sort="descending"] .dt-sort-arrow::before { border-top: 5px solid curren
   font-size: 0.8125rem;
   padding: 0.2rem 2rem 0.2rem 0.6rem;
 }
-.dt-picker-anchor .checkbox-dropdown-panel { left: auto; }
+.dt-picker-anchor .checkbox-dropdown-panel { left: auto; right: 0; }
 
 /* Same visual treatment as .checkbox-dropdown-btn (values copied, not
    restyled) minus the filter-bar width:100%; the chevron comes from the
