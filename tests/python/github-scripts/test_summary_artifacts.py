@@ -22,6 +22,7 @@ import unittest
 from summary_artifacts import (
     DISCIPLINE_TABLE,
     LADDER_DISCIPLINES,
+    LADDER_KRAV,
     SKILL_CLASSES,
     attach_pct,
     canonical,
@@ -29,6 +30,7 @@ from summary_artifacts import (
     comp_is_valid,
     derive_plausibility_bands,
     group_by_comp,
+    infer_current_class,
     iter_entries,
     load_alias_map,
 )
@@ -64,6 +66,15 @@ def one_row_comp(comp_id, discipline, score, **kwargs):
     so the validity/pct tests exercise the real grouping path."""
     return group_by_comp(
         [make_entry(comp_id, discipline, score, **kwargs)])[0]
+
+
+def sim_entry(season, cls, pct):
+    """One shooter's row in one ladder øvelse from a valid comp — the
+    exact {season, date, class, pct} projection infer_current_class
+    consumes (pct as attached by attach_pct; class may be a
+    non-ladder class like Åpen)."""
+    return {'season': season, 'date': '%d-07-01' % season,
+            'class': cls, 'pct': pct}
 
 
 class ClassifyDisciplineTest(unittest.TestCase):
@@ -402,6 +413,112 @@ class AttachPctTest(unittest.TestCase):
         by_person = {r['personId']: r for r in comps[0]['rows']}
         self.assertEqual(by_person['a']['pct'], 100.0)
         self.assertNotIn('pct', by_person['b'])
+
+
+class InferCurrentClassTest(unittest.TestCase):
+    def test_opprykk_then_missed_krav(self):
+        # 2024: seed B, pct 97.5 meets the A krav -> A at the
+        # 2024->2025 boundary. 2025: participated below 97 -> nedrykk
+        # one step only (A->B) at the 2025->2026 boundary. 2026 has no
+        # entries and is the current season — inert either way.
+        entries = [sim_entry(2024, 'B', 97.5),
+                   sim_entry(2025, 'A', 90.0)]
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'B', 'sesong': 2025})
+
+    def test_seed_lowest_started(self):
+        # First observed season with starts in both A and B: the
+        # lowest started class is the strongest seed (an opt-up reads
+        # high; you cannot start below your held class) -> B, even
+        # though the A start's pct meets the A krav — the in-progress
+        # season applies no transition.
+        entries = [sim_entry(2026, 'A', 97.5),
+                   sim_entry(2026, 'B', 90.0)]
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'B', 'sesong': 2026})
+
+    def test_data_correction(self):
+        # Held A after 2023; a later valid entry starts B — data
+        # beats simulation, held resets to B (a start below held is
+        # impossible under the reglement, so the simulation read
+        # high). The current season applies no transition after the
+        # correction.
+        entries = [sim_entry(2023, 'A', 98.0),
+                   sim_entry(2026, 'B', 50.0)]
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'B', 'sesong': 2026})
+
+    def test_opprykk_highest_krav(self):
+        # C shooter, 2023 pct 97.5: the highest class whose krav was
+        # met is A, so the class jumps C->A in one boundary (no
+        # intermediate B season).
+        entries = [sim_entry(2023, 'C', 97.5)]
+        self.assertEqual(infer_current_class(entries, 2024),
+                         {'klasse': 'A', 'sesong': 2023})
+
+    def test_nedrykk_floor_at_c(self):
+        # C shooter participates below the B krav: nedrykk floors at
+        # C — never below.
+        entries = [sim_entry(2024, 'C', 60.0)]
+        self.assertEqual(infer_current_class(entries, 2025),
+                         {'klasse': 'C', 'sesong': 2024})
+
+    def test_d_expiry(self):
+        # D is a beginner class: after a season with participation and
+        # no higher krav met, D becomes C for 2023...
+        self.assertEqual(
+            infer_current_class([sim_entry(2022, 'D', 60.0)], 2023),
+            {'klasse': 'C', 'sesong': 2022})
+        # ...unless a higher krav was met — then the opprykk result.
+        self.assertEqual(
+            infer_current_class([sim_entry(2022, 'D', 97.0)], 2023),
+            {'klasse': 'A', 'sesong': 2022})
+
+    def test_inactivity_stays(self):
+        # Held B after 2023; 2024 has no entries in the øvelse —
+        # inactivity never demotes.
+        entries = [sim_entry(2023, 'B', 90.0)]
+        self.assertEqual(infer_current_class(entries, 2025),
+                         {'klasse': 'B', 'sesong': 2023})
+
+    def test_in_progress_inert(self):
+        # B shooter meets the A krav pct in the current, incomplete
+        # season — no transition applies until the season completes.
+        entries = [sim_entry(2024, 'B', 90.0),
+                   sim_entry(2026, 'B', 97.5)]
+        self.assertEqual(infer_current_class(entries, 2026),
+                         {'klasse': 'B', 'sesong': 2026})
+
+    def test_non_ladder_entries_count_as_participation(self):
+        # Entries only in a non-ladder class (Åpen) never seed or
+        # correct the held class: no ladder-class entry ever, nothing
+        # to display.
+        only_open = [sim_entry(2023, 'Åpen', 90.0),
+                     sim_entry(2024, 'Åpen', 95.0)]
+        self.assertIsNone(infer_current_class(only_open, 2025))
+        # But they count as participation: a B shooter whose only
+        # 2024 entry is Åpen, below the B krav, is demoted one step.
+        demoted = [sim_entry(2023, 'B', 90.0),
+                   sim_entry(2024, 'Åpen', 70.0)]
+        self.assertEqual(infer_current_class(demoted, 2025),
+                         {'klasse': 'C', 'sesong': 2024})
+        # And as krav basis: a C shooter is promoted on an Åpen pct.
+        promoted = [sim_entry(2023, 'C', 60.0),
+                    sim_entry(2024, 'Åpen', 90.0)]
+        self.assertEqual(infer_current_class(promoted, 2025),
+                         {'klasse': 'B', 'sesong': 2024})
+
+    def test_floor_boundary(self):
+        self.assertEqual(LADDER_KRAV, {'A': 97.0, 'B': 85.0})
+        # 96.99 does not meet the 97.0 A krav — only the B krav was
+        # met, so the C shooter is promoted to B, not A.
+        self.assertEqual(
+            infer_current_class([sim_entry(2024, 'C', 96.99)], 2025),
+            {'klasse': 'B', 'sesong': 2024})
+        # 97.0 exactly does meet it.
+        self.assertEqual(
+            infer_current_class([sim_entry(2024, 'C', 97.0)], 2025),
+            {'klasse': 'A', 'sesong': 2024})
 
 
 if __name__ == '__main__':

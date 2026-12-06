@@ -29,6 +29,14 @@ Everything the summary generator builds starts from two ideas:
   comp_is_valid() keeps klassefoerende comps with a positive, plausible
   best (bands apply to ladder øvelser only); attach_pct() writes each
   row's percentage of the comp best.
+
+- Klasseføring season simulation: infer_current_class() replays one
+  shooter's rows in one ladder øvelse (valid comps only) as a
+  year-boundary state machine over the held ferdighetsklasse —
+  seeded and corrected from ladder-class starts, promoted or demoted
+  at completed seasons' ends against LADDER_KRAV — and returns the
+  class held after the last completed season plus the last entry's
+  season.
 """
 
 import json
@@ -40,6 +48,13 @@ SKILL_CLASSES = ('A', 'B', 'C', 'D')
 
 # Felt øvelser with klasseføring ladders (ferdighetsklasser A–D).
 LADDER_DISCIPLINES = ('Finfelt', 'Grovfelt', 'Militærfelt', 'Revolverfelt')
+
+# Krav for ladder-class opprykk at a completed season's end, as a
+# percentage of the comp+øvelse best (Fellesreglementet 2026
+# §2.3.1.4, §2.4.2.1, tabell 5): meeting the A krav promotes to A,
+# meeting the B krav to B. C and D have no krav — C is the nedrykk
+# floor and D a beginner class that expires to C.
+LADDER_KRAV = {'A': 97.0, 'B': 85.0}
 
 # Single-class felt øvelser: no PB concept, no ladder.
 OPEN_DISCIPLINES = (
@@ -270,3 +285,88 @@ def attach_pct(comps):
             score = row['score']
             if score is not None:
                 row['pct'] = 100 * score / best
+
+
+def _is_ladder_class(entry):
+    """True when an entry's class is a ladder class (A–D) — the only
+    classes that may seed or correct the held class."""
+    return entry.get('class') in SKILL_CLASSES
+
+
+def infer_current_class(entries, current_season):
+    """Simulate one shooter's held ladder class in one ladder øvelse
+    and return {'klasse': 'A'|'B'|'C'|'D', 'sesong': int}, or None
+    when the shooter never has a ladder-class entry in a valid comp.
+
+    entries — the shooter's rows in one ladder øvelse from valid
+    comps only, each {season, date, class, pct} (pct as attached by
+    attach_pct; the submitted rankingScore is never read). Every
+    entry counts as participation and krav basis, including
+    non-ladder classes like Åpen/veteran/ungdom; only ladder-class
+    entries (A–D) seed or correct the held class.
+
+    The reglement (Fellesreglementet 2026 §2.3.1.4, §2.4.2.1,
+    tabell 5) defines a year-boundary state machine; the data shows
+    each entry's started class, so held is simulated per season, in
+    season order:
+
+    - Seed: in the first observed season with a ladder-class entry,
+      held = the lowest ladder class started that season (an opt-up
+      reads high; you cannot start below your held class, so the
+      lowest started class is the strongest seed).
+    - Data correction: in any later season, a start in a ladder
+      class below held resets held to that class (data beats
+      simulation).
+    - At each completed season's end (the in-progress season —
+      current_season — never applies a transition), when the shooter
+      participated in the øvelse that season:
+        * season's best pct ≥ 97.0 -> held = 'A' (opprykk to the
+          highest class whose krav was met — a C shooter with pct
+          97.5 goes straight to A);
+        * best pct ≥ 85.0          -> held = 'B';
+        * otherwise one step down only (A->B->C, floor C, never
+          below), and a held D expires to C (beginner class).
+      A season without participation leaves held unchanged
+      (inactivity never demotes).
+
+    'sesong' is the season of the last entry handed in (any class);
+    the returned klasse is the class held after the last completed
+    season."""
+    rows = list(entries)
+    if not any(_is_ladder_class(row) for row in rows):
+        return None
+
+    by_season = {}
+    for row in rows:
+        by_season.setdefault(row['season'], []).append(row)
+
+    held = None
+    for season in sorted(by_season):
+        season_rows = by_season[season]
+        started = [row['class'] for row in season_rows
+                   if _is_ladder_class(row)]
+        if started:
+            # The lowest ladder class started this season (A=0 ...
+            # D=3 — a higher index is further down the ladder).
+            lowest_started = max(started, key=SKILL_CLASSES.index)
+            if held is None:
+                held = lowest_started
+            elif (SKILL_CLASSES.index(lowest_started)
+                    > SKILL_CLASSES.index(held)):
+                held = lowest_started
+        if held is not None and season < current_season:
+            pcts = [row['pct'] for row in season_rows
+                    if row.get('pct') is not None]
+            best = max(pcts, default=None)
+            if best is not None and best >= LADDER_KRAV['A']:
+                held = 'A'
+            elif best is not None and best >= LADDER_KRAV['B']:
+                held = 'B'
+            elif held in ('A', 'B'):
+                held = SKILL_CLASSES[SKILL_CLASSES.index(held) + 1]
+            elif held == 'D':
+                held = 'C'
+            # held 'C' is the nedrykk floor — stays C.
+
+    return {'klasse': held,
+            'sesong': max(row['season'] for row in rows)}
