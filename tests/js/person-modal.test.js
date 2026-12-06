@@ -962,6 +962,121 @@ assert.strictEqual(
           tab: 'bogus', branch: null }).p_tab,
     null);
 
+// --- Sammendrag tab: p_tab round-trip --------------------------------------
+// The Sammendrag tab deep-links exactly like Meritter/Skammekroken:
+// p_tab parses 'sammendrag', unknown (and default) values still parse
+// as Resultater, and the sync writes the param only on the tab itself.
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=sammendrag').tab,
+    'sammendrag', 'p_tab=sammendrag parses like the meritter deep link');
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=Sammendrag').tab,
+    null, 'the tab value is matched exactly, like the existing tabs');
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=resultater').tab,
+    null, 'the default tab never carries a param');
+assert.strictEqual(
+    StandplassPersonModal.buildPersonFilterParams(
+        { selectedYears: [2026], activeYear: 2026, types: [], discs: [],
+          classes: [], metric: null, defaultMetric: null,
+          tab: 'sammendrag' }).p_tab,
+    'sammendrag', 'the sammendrag tab serializes to p_tab=sammendrag');
+
+// --- Sammendrag tab: renderSammendragBody ----------------------------------
+// The tab renders the persons-artifact entry through the shared summary
+// builder; a missing entry (person not in the artifact, or a failed
+// fetch) renders the honest not-available message — the other tabs
+// stay untouched and usable.
+global.StandplassClubSummary = require('../../public/js/club-summary.js');
+var summaryEntry = {
+    w12: { starter: 9, seiere: 4 }, tot: { starter: 25, seiere: 7 },
+    pb: { '25m finpistol': { score: 577, aar: 2024 } },
+    kf: { 'Finfelt': { klasse: 'A', sesong: 2026 } },
+    klubber: ['Tysnes SSK'],
+    medaljer: { gull: 2, solv: 1, bronse: 1 }
+};
+var summaryBody = StandplassPersonModal.renderSammendragBody(summaryEntry);
+assert.ok(summaryBody.indexOf('data-person-summary') !== -1,
+    'the entry renders through StandplassClubSummary.personSummaryMarkup');
+assert.ok(summaryBody.indexOf('Tysnes SSK') !== -1,
+    'the artifact entry\'s own values reach the panel');
+assert.strictEqual(
+    StandplassPersonModal.renderSammendragBody(null),
+    '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig for denne skytteren ennå</p>',
+    'a missing entry renders the not-available message');
+assert.strictEqual(
+    StandplassPersonModal.renderSammendragBody(undefined),
+    '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig for denne skytteren ennå</p>',
+    'an absent entry renders the not-available message');
+
+// --- Sammendrag tab: fetchPersonSummaryArtifact ----------------------------
+// The persons artifact fetch: a module-level cached promise per origin
+// (the fetchClubSummaryArtifact pattern) — one fetch per page load,
+// rejections cached too, and the no-op catch keeps the rejected
+// promise nobody observes yet from surfacing as an unhandled
+// rejection. The URL is (origin || '') + the site-relative artifact
+// path, so site pages pass '' and the embed its absolute base.
+var summaryFetchUrls = [];
+function summaryFetchImpl(url) {
+    summaryFetchUrls.push(url);
+    if (url.indexOf('bad-origin') !== -1) { return Promise.reject(new Error('offline')); }
+    return Promise.resolve({ ok: true, json: function () { return Promise.resolve({ personer: {} }); } });
+}
+var summaryA = StandplassPersonModal.fetchPersonSummaryArtifact('', summaryFetchImpl);
+var summaryB = StandplassPersonModal.fetchPersonSummaryArtifact('', summaryFetchImpl);
+assert.strictEqual(summaryA, summaryB, 'the same origin reuses the cached promise');
+assert.strictEqual(summaryFetchUrls.length, 1,
+    'one fetch per origin per page load — repeat opens never refetch');
+assert.strictEqual(summaryFetchUrls[0], '/data/sammendrag/personer.json',
+    'the site-relative default origin fetches the site-relative artifact path');
+var summaryC = StandplassPersonModal.fetchPersonSummaryArtifact('https://standplass.com', summaryFetchImpl);
+assert.strictEqual(summaryFetchUrls[1], 'https://standplass.com/data/sammendrag/personer.json',
+    'an absolute origin prefixes the artifact path');
+var summaryBad = StandplassPersonModal.fetchPersonSummaryArtifact('https://bad-origin.example', summaryFetchImpl);
+var summaryBadAgain = StandplassPersonModal.fetchPersonSummaryArtifact('https://bad-origin.example', summaryFetchImpl);
+assert.strictEqual(summaryBad, summaryBadAgain, 'rejections cache too');
+assert.strictEqual(summaryFetchUrls.length, 3, 'the rejected fetch is not retried');
+summaryBad.catch(function () { });
+
+// ── Sammendrag tab wiring (source-scan pins) ─────────────────────────────
+// DOM wiring is verified by its source text (the embed.js precedent):
+// the tab button renders FIRST in the modal's tab row, the panel and
+// its switcher exist, the deep link switches to it, the controller
+// threads the artifact origin like aliasesOrigin (site-relative
+// default), and stevner-page.js derives it from its own origins.
+var pmSrc = fs.readFileSync(path.resolve(__dirname, '../../public/js/person-modal.js'), 'utf8');
+assert.ok(pmSrc.indexOf("'/data/sammendrag/personer.json'") !== -1,
+    'the module fetches the persons artifact at its site-relative path');
+assert.ok(pmSrc.indexOf('Sammendrag er ikke tilgjengelig for denne skytteren ennå') !== -1,
+    'the not-in-artifact message string exists');
+assert.ok(pmSrc.indexOf('.catch(function () { });') !== -1,
+    'the cached promise carries the no-op catch (unobserved rejections stay un surfacing)');
+
+var ctrlSrcSammendrag = fs.readFileSync(
+    path.resolve(__dirname, '../../public/js/person-modal-controller.js'), 'utf8');
+var tabsAt = ctrlSrcSammendrag.indexOf('function personModalTabsMarkup');
+var tabsEnd = ctrlSrcSammendrag.indexOf('function personModalBodyMarkup');
+assert.ok(tabsAt !== -1 && tabsEnd !== -1, 'the tab row markup builder exists');
+var tabsSrc = ctrlSrcSammendrag.slice(tabsAt, tabsEnd);
+assert.ok(tabsSrc.indexOf('data-person-tab="sammendrag"') !== -1
+    && tabsSrc.indexOf('data-person-tab="sammendrag"') < tabsSrc.indexOf('data-person-tab="resultater"'),
+    'Sammendrag is the first tab button in the row, before Resultater');
+assert.ok(ctrlSrcSammendrag.indexOf("'-person-tab-sammendrag'") !== -1
+    && ctrlSrcSammendrag.indexOf('-person-tab-sammendrag" hidden') !== -1,
+    'the sammendrag panel exists and starts hidden');
+assert.ok(ctrlSrcSammendrag.indexOf("sammendragPanel.hidden = tab !== 'sammendrag'") !== -1,
+    'switchTab shows the sammendrag panel only on its own tab');
+assert.ok(ctrlSrcSammendrag.indexOf("if (personTab === 'sammendrag') { switchTab('sammendrag'); }") !== -1,
+    'a p_tab=sammendrag deep link switches the tab on open');
+assert.ok(ctrlSrcSammendrag.indexOf("cfg.sammendragOrigin || ''") !== -1,
+    'the controller threads the artifact origin with the site-relative default');
+assert.ok(ctrlSrcSammendrag.indexOf('StandplassPersonModal.fetchPersonSummaryArtifact(') !== -1,
+    'the panel renders through the module\'s cached-promise fetch helper');
+
+var stevnerSrc = fs.readFileSync(path.resolve(__dirname, '../../public/js/stevner-page.js'), 'utf8');
+assert.ok(stevnerSrc.indexOf("sammendragOrigin: mestereOrigin.replace(/\\/data$/, '')") !== -1,
+    'stevner-page passes the artifact origin, derived like aliasesOrigin');
+
 // --- controller wiring: the alias resolver warms at create ----------------
 // ensureAliasResolver memoizes the alias-file fetch lazily, so the
 // first person click used to pay the round trip. Source pin: create()

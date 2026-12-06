@@ -66,9 +66,9 @@ var StandplassPersonModal = (function () {
     // reads these, it always starts from defaults. For p_type/p_disc/
     // p_class, an absent param and an empty list are the same thing --
     // unfiltered -- so the caller normalizes both to [] at init.
-    // p_tab/p_branch deep-link the Meritter and Skammekroken tabs and
-    // their shared branch filter; unknown values fall back to the
-    // defaults (Resultater / Alle).
+    // p_tab/p_branch deep-link the Sammendrag/Meritter/Skammekroken tabs
+    // and the two latter tabs' shared branch filter; unknown values fall
+    // back to the defaults (Resultater / Alle).
     function parsePersonFilterParams(search) {
         var params = new URLSearchParams(search);
         function splitList(key) {
@@ -87,7 +87,8 @@ var StandplassPersonModal = (function () {
             classes: splitList('p_class'),
             metric: params.get('p_metric') || null,
             tab: params.get('p_tab') === 'meritter' ? 'meritter'
-                : params.get('p_tab') === 'skammekroken' ? 'skammekroken' : null,
+                : params.get('p_tab') === 'skammekroken' ? 'skammekroken'
+                : params.get('p_tab') === 'sammendrag' ? 'sammendrag' : null,
             branch: branch === 'felt' || branch === 'bane' ? branch : null,
             entry: parseEntryParam(params.get('p_entry'))
         };
@@ -100,8 +101,8 @@ var StandplassPersonModal = (function () {
     // exactly that until something's actually changed inside the
     // modal). state: { selectedYears, activeYear, types, discs,
     // classes, metric, defaultMetric, tab?, branch? } -- tab is
-    // 'meritter'/'skammekroken' or null, branch 'felt'/'bane' or null
-    // (Alle).
+    // 'sammendrag'/'meritter'/'skammekroken' or null, branch
+    // 'felt'/'bane' or null (Alle).
     function buildPersonFilterParams(state) {
         var isDefaultYears = state.selectedYears.length === 1 && state.selectedYears[0] === state.activeYear;
         // Empty filter list = unfiltered, so it writes no param (same as
@@ -117,6 +118,7 @@ var StandplassPersonModal = (function () {
             p_class: list(state.classes),
             p_metric: (state.metric && state.metric !== state.defaultMetric) ? state.metric : null,
             p_tab: state.tab === 'meritter' || state.tab === 'skammekroken'
+                || state.tab === 'sammendrag'
                 ? state.tab : null,
             p_branch: branch,
             p_entry: formatEntryParam(state.entry)
@@ -1058,6 +1060,45 @@ var StandplassPersonModal = (function () {
             + listHtml;
     }
 
+    // ── Sammendrag tab (the person summary artifact) ──────────────────
+    // The persons artifact fetch: a module-level cached promise per
+    // origin (the person-aliases load cache pattern) — one fetch per
+    // page load, rejections cached too (the panel's not-available
+    // message is the honest state until the next page load), and the
+    // no-op catch keeps a rejection nobody observes yet from surfacing
+    // as an unhandled rejection. The URL is (origin || '') + the
+    // site-relative artifact path, so site pages pass '' and the embed
+    // its absolute base. The entry lookup is the caller's (the modal
+    // controller): the artifact keys entries by the canonical personId
+    // its alias resolution already produced.
+    var SAMMENDRAG_UNAVAILABLE_MSG = 'Sammendrag er ikke tilgjengelig for denne skytteren ennå';
+
+    var personSummaryArtifactCaches = {};
+    function fetchPersonSummaryArtifact(origin, fetchImpl) {
+        origin = origin || '';
+        if (!personSummaryArtifactCaches[origin]) {
+            personSummaryArtifactCaches[origin] = fetchImpl(origin + '/data/sammendrag/personer.json')
+                .then(function (res) {
+                    if (!res.ok) { throw new Error('Failed to fetch person summary artifact: ' + res.status); }
+                    return res.json();
+                });
+            personSummaryArtifactCaches[origin].catch(function () { });
+        }
+        return personSummaryArtifactCaches[origin];
+    }
+
+    // The Sammendrag tab's body: the artifact entry through the shared
+    // summary builder (club-summary.js — the pure personSummaryMarkup
+    // the klubbkort view shares). A missing entry — a person absent
+    // from the artifact, or a failed fetch — renders the honest
+    // not-available message; the other tabs stay untouched and usable.
+    function renderSammendragBody(entry) {
+        if (!entry) {
+            return '<p class="ranking-status-msg">' + SAMMENDRAG_UNAVAILABLE_MSG + '</p>';
+        }
+        return StandplassClubSummary.personSummaryMarkup(entry);
+    }
+
     return {
         parsePersonFromUrl: parsePersonFromUrl,
         buildPersonUrl: buildPersonUrl,
@@ -1068,6 +1109,8 @@ var StandplassPersonModal = (function () {
         renderMeritterBody: renderMeritterBody,
         collectStatusEntries: collectStatusEntries,
         renderSkammekrokenBody: renderSkammekrokenBody,
+        fetchPersonSummaryArtifact: fetchPersonSummaryArtifact,
+        renderSammendragBody: renderSammendragBody,
         chartPoints: chartPoints,
         dotColor: dotColor,
         computeOverlapCounts: computeOverlapCounts,
