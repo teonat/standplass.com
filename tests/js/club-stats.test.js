@@ -534,6 +534,44 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
         'flipped label stacks ≥10px below the above-label (' + baneLbl.y.toFixed(1) + ' vs ' + feltLbl.y.toFixed(1) + ')');
 })();
 
+// A near-coincident pair (dots < 8px apart) near the axis: the flipped
+// label's 10px stack and its 6px dot-clearance cannot both fit between
+// the two labels as placed — the group's above-label LIFTS to make
+// room, so both constraints hold. Real-data shape: a club whose felt
+// line runs to 24 while 2021 sat at felt 2 / bane 3 (dots ~4.6px apart
+// near the axis).
+(function () {
+    function parse(svg) {
+        var dots = [], labels = [];
+        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
+            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
+                        color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
+            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
+                         color: /fill="([^"]+)"/.exec(m)[1] });
+        });
+        return { dots: dots, labels: labels };
+    }
+    var svg = CS.renderMultiSeriesChart([
+        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 2 }, { year: 2022, value: 24 }] },
+        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
+    ], { title: 'Near-coincident lift' });
+    var p = parse(svg);
+    // The 2021 group: bane (3) is the upper dot, felt (2) the lower.
+    var x = p.dots.filter(function (d) { return d.color === 'var(--chart-blue)'; })
+        .sort(function (a, b) { return a.x - b.x; })[0].x; // leftmost bane dot = 2021
+    var baneDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--chart-blue)'; })[0];
+    var feltDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--brand-accent)'; })[0];
+    var baneLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--chart-blue)'; })[0];
+    var feltLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--brand-accent)'; })[0];
+    assert.ok(baneDot && feltDot && baneLbl && feltLbl, 'both dots and labels found at the near-coincident pair');
+    assert.ok(feltDot.y - feltLbl.y >= 5.95, 'flipped label (the lower dot\'s) keeps ≥6px clear of its own dot');
+    assert.ok(feltLbl.y - baneLbl.y >= 9.95,
+        'labels stack ≥10px apart after the lift (' + feltLbl.y.toFixed(1) + ' vs ' + baneLbl.y.toFixed(1) + ')');
+    assert.ok(baneLbl.y < baneDot.y, 'the lifted above-label stays above its own dot');
+})();
+
 // destroyWires: teardown for a wire-handle map. A card absent from the
 // last render leaves its key null (nothing re-wired it), and
 // Object.keys() still returns null-valued keys — an unguarded

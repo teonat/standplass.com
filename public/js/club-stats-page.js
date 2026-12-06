@@ -1134,11 +1134,16 @@ var StandplassClubStats = (function () {
             // Baseline of the lowest label placed ABOVE its dot in this
             // group — the stack anchor a flipped label must clear.
             var lastAboveLabelY = -Infinity;
+            // Placements collect first (d + label y + above flag), the
+            // group's text emits after — a later flip may need to LIFT
+            // labels already placed above (below).
+            var placed = [];
             group.forEach(function (d, i) {
                 var labelY;
+                var above = false;
                 if (i === 0) {
                     labelY = d.y - 8;
-                    lastAboveLabelY = labelY;
+                    above = true;
                 } else {
                     labelY = d.y + 13;
                     if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
@@ -1153,17 +1158,44 @@ var StandplassClubStats = (function () {
                     // stacked at least 10px under any above-label the
                     // group already placed (the below-cascade's
                     // spacing) yet never closer than 6px to its own
-                    // dot: a close felt/bane pair keeps both labels
-                    // legible instead of crashing them together.
+                    // dot.
                     if (labelY - d.y < 11) {
-                        labelY = Math.max(d.y - 8, Math.min(lastAboveLabelY + 10, d.y - 6));
-                        lastAboveLabelY = labelY;
+                        labelY = Math.max(d.y - 8, lastAboveLabelY + 10);
+                        if (labelY > d.y - 6) {
+                            // Near-coincident pair: the 10px stack and
+                            // the 6px dot-clearance cannot BOTH fit —
+                            // lift the group's above-labels instead of
+                            // printing this label on top of the last
+                            // one. The lift is bounded (the dots are
+                            // <8px apart, so <8px up), a lifted label
+                            // stays above its own dot, and the flipped
+                            // one keeps its clearance: both labels end
+                            // stacked ≥10px apart with room to spare
+                            // above a cluster that hugs the axis.
+                            var lift = labelY - (d.y - 6);
+                            placed.forEach(function (p) {
+                                if (p.above) { p.y = Math.max(p.y - lift, PT); }
+                            });
+                            lastAboveLabelY = -Infinity;
+                            placed.forEach(function (p) {
+                                if (p.above) { lastAboveLabelY = Math.max(lastAboveLabelY, p.y); }
+                            });
+                            labelY = d.y - 6;
+                        }
+                        above = true;
                     }
+                }
+                if (above) {
+                    lastAboveLabelY = Math.max(lastAboveLabelY, labelY);
+                } else {
                     lastBelowY = labelY;
                 }
-                labels += '<text x="' + d.x.toFixed(1) + '" y="' + labelY.toFixed(1)
-                    + '" text-anchor="middle" font-size="8" font-weight="400" fill="' + d.color + '">'
-                    + esc(fmtVal(d.value)) + '</text>';
+                placed.push({ d: d, y: labelY, above: above });
+            });
+            placed.forEach(function (p) {
+                labels += '<text x="' + p.d.x.toFixed(1) + '" y="' + p.y.toFixed(1)
+                    + '" text-anchor="middle" font-size="8" font-weight="400" fill="' + p.d.color + '">'
+                    + esc(fmtVal(p.d.value)) + '</text>';
             });
         });
 
