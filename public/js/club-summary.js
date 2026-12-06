@@ -84,9 +84,12 @@ var StandplassClubSummary = (function () {
 
     function startsLabel(n) { return n === 1 ? '1 start' : n + ' starter'; }
 
-    // Medals section: lead total, gull/sølv/bronse chips (the .medal
-    // class names are the contract — existing CSS styles them), then
-    // the NM/DM/KM individuelt/lag breakdown with zero parts omitted.
+    // Medals section: lead total with the felt/bane branch split
+    // (v2 artifact; omitted when the keys are absent), gull/sølv/bronse
+    // chips (the .medal class names are the contract — existing CSS
+    // styles them), then the NM/DM/KM individuelt/lag breakdown as a
+    // compact grid: header row individuelt | lag, one row per scope,
+    // zero cells render –, scopes with no medals at all omitted.
     // Omitted entirely when gull+sølv+bronse = 0.
     function medalsSectionHtml(medaljer) {
         medaljer = medaljer || {};
@@ -98,21 +101,37 @@ var StandplassClubSummary = (function () {
             return '<span class="club-summary-medal-chip"><span class="medal ' + k.cls + '">'
                 + esc(num(medaljer[k.key])) + '</span>' + esc(k.label) + '</span>';
         }).join('');
-        var scopes = MEDAL_SCOPES.map(function (s) {
+        var branchTotal = num(medaljer.felt) + num(medaljer.bane);
+        var scopes = MEDAL_SCOPES.filter(function (s) {
             var sc = medaljer[s.key] || {};
-            var parts = [];
-            if (num(sc.i) > 0) { parts.push(num(sc.i) + ' individuelt'); }
-            if (num(sc.l) > 0) { parts.push(num(sc.l) + ' lag'); }
-            return parts.length ? s.label + ': ' + parts.join(', ') : '';
-        }).filter(function (t) { return t !== ''; });
+            return num(sc.i) > 0 || num(sc.l) > 0;
+        });
         return '<div class="club-summary-medals">'
             + '<p class="club-summary-medals-lead">'
             + esc(total + ' ' + (total === 1 ? 'medalje' : 'medaljer') + ' ' + SINCE_LABEL) + '</p>'
-            + '<div class="club-summary-medal-chips">' + chips + '</div>'
-            + (scopes.length
-                ? '<p class="club-summary-medals-breakdown">' + esc(scopes.join(' · ')) + '</p>'
+            + (branchTotal > 0
+                ? '<p class="club-summary-medals-branch">'
+                    + esc('Felt ' + num(medaljer.felt) + ' · Bane ' + num(medaljer.bane)) + '</p>'
                 : '')
+            + '<div class="club-summary-medal-chips">' + chips + '</div>'
+            + (scopes.length ? medalsGridHtml(medaljer, scopes) : '')
             + '</div>';
+    }
+
+    // The medals breakdown grid: one row per scope with a medal, zero
+    // parts rendered as – (a zero is an honest "none this way", not a
+    // gap in the row).
+    function medalsGridHtml(medaljer, scopes) {
+        function cell(v) { return num(v) > 0 ? num(v) : '–'; }
+        return '<table class="club-summary-medals-grid">'
+            + '<thead><tr><th scope="col"></th>'
+            + '<th scope="col">individuelt</th><th scope="col">lag</th></tr></thead>'
+            + '<tbody>' + scopes.map(function (s) {
+                var sc = medaljer[s.key] || {};
+                return '<tr><th scope="row">' + esc(s.label) + '</th>'
+                    + '<td>' + esc(cell(sc.i)) + '</td><td>' + esc(cell(sc.l)) + '</td></tr>';
+            }).join('') + '</tbody>'
+            + '</table>';
     }
 
     // aar: { '2021': { felt: n, bane: n }, ... } → the two-series
@@ -142,9 +161,13 @@ var StandplassClubSummary = (function () {
         ];
     }
 
-    // The chart slot: chartSeriesFor's shape plus the series colors,
-    // handed to the shared multi-series chart (its <2-point guard
-    // renders the "ikke nok data" message itself).
+    // The chart slot: a small heading naming the metric (the chart
+    // shows starter per year — without the heading the owner could not
+    // tell), then chartSeriesFor's shape plus the series colors, handed
+    // to the shared multi-series chart (its <2-point guard renders the
+    // "ikke nok data" message itself). The CSS on .club-summary-chart
+    // constrains the rendered height to roughly half the full-width
+    // footprint.
     function chartSectionHtml(clubName, aar) {
         var series = chartSeriesFor(aar).map(function (s) {
             return {
@@ -155,27 +178,43 @@ var StandplassClubSummary = (function () {
             };
         });
         return '<div class="club-summary-chart">'
+            + '<h3 class="club-summary-chart-title">Starter per år</h3>'
             + StandplassChart.renderMultiSeriesChart(series, {
-                title: 'Aktive skyttere per år: ' + (clubName == null ? '' : String(clubName))
+                title: 'Starter per år: ' + (clubName == null ? '' : String(clubName))
             })
             + '</div>';
     }
 
-    // The club's most active shooters, w12 window — omitted when the
-    // artifact list is empty.
-    function top3SectionHtml(topp3aktive) {
-        var rows = (topp3aktive || []).filter(function (p) {
-            return p != null && p.navn != null;
-        });
-        if (!rows.length) { return ''; }
+    // One most-active list (title states its window); same row grammar
+    // for both windows.
+    function top3ListHtml(title, rows) {
         return '<div class="club-summary-top3">'
-            + '<h3 class="club-summary-top3-title">Våre mest aktive · ' + W12_LABEL + '</h3>'
+            + '<h3 class="club-summary-top3-title">' + esc(title) + '</h3>'
             + '<ol class="club-summary-top3-list">' + rows.map(function (p) {
                 return '<li class="club-summary-top3-row">'
                     + '<span class="club-summary-top3-name">' + esc(p.navn) + '</span>'
                     + '<span class="club-summary-top3-starts">' + esc(startsLabel(num(p.starter))) + '</span>'
                     + '</li>';
             }).join('') + '</ol>'
+            + '</div>';
+    }
+
+    // The club's most active shooters: the w12 list side by side with
+    // the since-2021 one (topp3aktiveTot, same rules as topp3aktive).
+    // Each list is omitted when its artifact list is empty; the whole
+    // section when both are.
+    function top3SectionHtml(topp3aktive, topp3aktiveTot) {
+        function rows(list) {
+            return (list || []).filter(function (p) {
+                return p != null && p.navn != null;
+            });
+        }
+        var w12 = rows(topp3aktive);
+        var tot = rows(topp3aktiveTot);
+        if (!w12.length && !tot.length) { return ''; }
+        return '<div class="club-summary-top3-grid">'
+            + (w12.length ? top3ListHtml('Mest aktive utøvere · ' + W12_LABEL, w12) : '')
+            + (tot.length ? top3ListHtml('Mest aktive utøvere · ' + SINCE_LABEL, tot) : '')
             + '</div>';
     }
 
@@ -187,22 +226,26 @@ var StandplassClubSummary = (function () {
 
     // ── Club card ────────────────────────────────────────────────
     // entry: { w12: {aktive, starter, topp3}, tot: {same},
-    // aar: {'YYYY': {felt, bane}}, medaljer: {…}, topp3aktive:
-    // [{navn, starter}] } (a klubber.json value).
+    // arrangert: {w12, tot}, aar: {'YYYY': {felt, bane}},
+    // medaljer: {…, felt, bane}, topp3aktive: [{navn, starter}],
+    // topp3aktiveTot: [{navn, starter}] } (a klubber.json value — v2
+    // shape; missing v2 keys read as 0/empty per the num() rule).
 
     function clubSummaryMarkup(clubName, entry) {
         entry = entry || {};
         var w12 = entry.w12 || {};
         var tot = entry.tot || {};
+        var arrangert = entry.arrangert || {};
         return '<section class="club-summary" data-club-summary>'
             + '<div class="club-summary-cards">'
             + cardHtml('club-summary', 'Aktive skyttere', num(w12.aktive), W12_LABEL, sinceSub(tot.aktive))
             + cardHtml('club-summary', 'Starter', num(w12.starter), W12_LABEL, sinceSub(tot.starter))
             + cardHtml('club-summary', 'Topp-3 plasseringer', num(w12.topp3), W12_LABEL, sinceSub(tot.topp3))
+            + cardHtml('club-summary', 'Arrangerte stevner', num(arrangert.w12), W12_LABEL, sinceSub(arrangert.tot))
             + '</div>'
             + medalsSectionHtml(entry.medaljer)
             + chartSectionHtml(clubName, entry.aar)
-            + top3SectionHtml(entry.topp3aktive)
+            + top3SectionHtml(entry.topp3aktive, entry.topp3aktiveTot)
             + statsLinkHtml(clubName)
             + '</section>';
     }

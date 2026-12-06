@@ -1410,4 +1410,83 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'styles: the hidden-panel insurance exists');
 })();
 
+// ── Source-scan pins: the tab shell's fixed home above the filter bar ──
+// The tabs live in their own container between the title/lead block and
+// the filter bar, so switching Sammendrag ↔ Detaljert (which toggles
+// the filter bar) can never move them. renderDrilldown fills and
+// unhides the container, renderToplists (and the not-found fallback
+// through it) clears and hides it, switchDrilldownTab queries it for
+// the buttons, and the tab clicks are delegated on the tabs container —
+// one listener there, the summary-link interception stays on contentEl,
+// no double-wiring.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+
+    // The tabs container exists in the page markup, ABOVE the filter
+    // block (an order pin, like the script-order pins), and starts
+    // hidden.
+    var html = fs.readFileSync(
+        path.resolve(__dirname, '../../public/klubbstatistikk.html'), 'utf8');
+    var leadIdx = html.indexOf('id="klubbstatistikk-lead"');
+    var tabsIdx = html.indexOf('id="klubbstatistikk-tabs"');
+    var filtersIdx = html.indexOf('id="klubbstatistikk-filters"');
+    assert.ok(leadIdx !== -1, 'tabs home: the lead block exists');
+    assert.ok(tabsIdx !== -1, 'tabs home: the tabs container exists');
+    assert.ok(filtersIdx !== -1, 'tabs home: the filter block exists');
+    assert.ok(leadIdx < tabsIdx && tabsIdx < filtersIdx,
+        'tabs home: the container sits between the lead block and the filters');
+    assert.ok(/<div id="klubbstatistikk-tabs" hidden><\/div>/.test(html),
+        'tabs home: the container starts hidden');
+
+    // renderDrilldown fills and unhides the container.
+    var ddIdx = src.indexOf('function renderDrilldown(');
+    var ddEnd = src.indexOf('function drilldownState');
+    assert.ok(ddIdx !== -1 && ddEnd !== -1, 'renderDrilldown bounds found');
+    var ddBody = src.slice(ddIdx, ddEnd);
+    assert.ok(ddBody.indexOf('tabsEl.innerHTML = renderDrilldownTabsHtml()') !== -1,
+        'renderDrilldown fills the tabs container');
+    assert.ok(ddBody.indexOf('tabsEl.hidden = false') !== -1,
+        'renderDrilldown unhides the tabs container');
+    assert.ok(ddBody.indexOf('contentEl.innerHTML = renderDrilldownTabsHtml()') === -1,
+        'renderDrilldown no longer renders the tabs inside contentEl');
+
+    // renderToplists clears and hides the container.
+    var topIdx = src.indexOf('function renderToplists');
+    var topEnd = src.indexOf('function toplistState');
+    assert.ok(topIdx !== -1 && topEnd !== -1, 'renderToplists bounds found');
+    var topBody = src.slice(topIdx, topEnd);
+    assert.ok(topBody.indexOf("tabsEl.innerHTML = ''") !== -1,
+        'renderToplists clears the tabs container');
+    assert.ok(topBody.indexOf('tabsEl.hidden = true') !== -1,
+        'renderToplists hides the tabs container');
+
+    // switchDrilldownTab queries the tabs container for the buttons.
+    var swIdx = src.indexOf('function switchDrilldownTab');
+    var swEnd = src.indexOf('function renderDrilldown(');
+    assert.ok(swIdx !== -1 && swEnd !== -1, 'switchDrilldownTab bounds found');
+    var swBody = src.slice(swIdx, swEnd);
+    assert.ok(swBody.indexOf("tabsEl.querySelectorAll('.club-stats-tab-btn')") !== -1,
+        'switchDrilldownTab queries the tabs container for the buttons');
+    assert.ok(swBody.indexOf('.club-stats-tab-btn[data-tab=') !== -1,
+        'switchDrilldownTab refocuses the button in the tabs container');
+
+    // The tabs element is wired once at init.
+    var initIdx = src.indexOf('function init(config)');
+    assert.ok(initIdx !== -1, 'init exists');
+    assert.ok(src.indexOf("var tabsEl = id('-tabs');", initIdx) !== -1,
+        'init resolves the tabs container element');
+
+    // Click delegation: tab buttons are matched on the tabs container,
+    // the summary-link interception stays on contentEl — exactly one
+    // closest() match for the tab buttons in the whole file (no
+    // double-wiring, no listener stacking on re-render).
+    assert.ok(src.indexOf("tabsEl.addEventListener('click'") !== -1,
+        'tab clicks are delegated on the tabs container');
+    assert.strictEqual((src.match(/closest\('\.club-stats-tab-btn'\)/g) || []).length, 1,
+        'exactly one delegated match for the tab buttons (on the tabs container)');
+})();
+
 console.log('club-stats.test.js: all tests passed');

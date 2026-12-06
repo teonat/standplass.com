@@ -46,13 +46,26 @@ assert.strictEqual(KP.resolveClub(klubber, '!!!'), null, 'an empty-normalizing p
 
 // buildMarkup: the idPrefix-parameterized shape, including the
 // -embed-builder div mountDirect's unconditional builder wiring
-// requires from every view (the terminliste contract).
+// requires from every view (the terminliste contract). The header is
+// EMPTY h1 + p elements — no Resultater label, no hardcoded Klubbkort
+// heading — that init fills after resolving the club.
 var markup = KP.buildMarkup('kk');
 assert.ok(markup.indexOf('id="kk-summary"') !== -1, 'the summary mount div is parameterized by idPrefix');
 assert.ok(markup.indexOf('id="kk-embed-builder"') !== -1,
     'the -embed-builder div is required by mountDirect\'s unconditional builder wiring');
+assert.ok(markup.indexOf('id="kk-title"') !== -1, 'the h1 carries the idPrefix title id');
+assert.ok(markup.indexOf('id="kk-lead"') !== -1, 'the lead carries the idPrefix lead id');
+assert.ok(/<h1 class="section-title" id="kk-title"><\/h1>/.test(markup),
+    'the h1 renders empty — init fills it after resolution');
+assert.ok(/<p class="section-lead" id="kk-lead"><\/p>/.test(markup),
+    'the lead renders empty — init fills it after resolution');
+assert.ok(markup.indexOf('Resultater') === -1, 'the Resultater section-label is gone');
+assert.ok(markup.indexOf('>Klubbkort<') === -1, 'no hardcoded Klubbkort heading');
+assert.ok(markup.indexOf('Sammendrag for én klubb') === -1, 'the hardcoded lead is gone');
 var second = KP.buildMarkup('kk2');
 assert.ok(second.indexOf('id="kk2-summary"') !== -1, 'a second instance must not collide on element ids');
+assert.ok(second.indexOf('id="kk2-title"') !== -1 && second.indexOf('id="kk2-lead"') !== -1,
+    'a second instance\'s header ids stay collision-free');
 
 // --- DOM wiring pins (source-scan) -------------------------------------
 // The DOM half can't run under Node (no custom element, no fetch), so
@@ -87,5 +100,21 @@ assert.ok(canonicalIdx !== -1,
     'the rewritten href targets the canonical klubbstatistikk URL');
 assert.ok(source.indexOf('encodeURIComponent(', canonicalIdx) !== -1,
     'the club name is URL-encoded into the rewritten href');
+
+// Header filling (DOM wiring, pinned by source text): found -> h1 is
+// the club name and the lead reads "Sammendrag for <name>. Data er
+// hentet fra skyting.no."; not found -> h1 is the not-found message and
+// the lead is cleared. textContent throughout — the club name lands
+// escaped by construction, never as markup.
+assert.ok(source.indexOf('titleEl.textContent = resolved.name') !== -1,
+    'found: the h1 fills with the club name');
+assert.ok(source.indexOf("'Sammendrag for ' + resolved.name + '. Data er hentet fra skyting.no.'") !== -1,
+    'found: the lead states the club and the data source');
+assert.ok(source.indexOf("leadEl.textContent = 'Sammendrag for '") !== -1,
+    'found: the lead fills via textContent');
+assert.ok(source.indexOf("titleEl.textContent = 'Fant ikke klubben'") !== -1,
+    'not found: the h1 fills with the not-found message');
+assert.ok(source.indexOf("leadEl.textContent = ''") !== -1,
+    'not found: the lead is cleared');
 
 console.log('klubbkort-page.test.js: all assertions passed');

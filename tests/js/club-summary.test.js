@@ -10,9 +10,12 @@ var Summary = require('../../public/js/club-summary.js');
 
 // Club entry, keyed by club display name in klubber.json. The aar keys
 // are deliberately out of order: chartSeriesFor must sort by year.
+// v2 shape: arrangert (comps the club arranged), topp3aktiveTot (most
+// active since 2021) and medaljer's felt/bane branch split.
 var clubEntry = {
     w12: { aktive: 14, starter: 40, topp3: 6 },
     tot: { aktive: 37, starter: 105, topp3: 18 },
+    arrangert: { w12: 2, tot: 7 },
     aar: {
         '2023': { felt: 8, bane: 6 },
         '2021': { felt: 3, bane: 2 },
@@ -21,6 +24,7 @@ var clubEntry = {
     },
     medaljer: {
         gull: 3, solv: 2, bronse: 1,
+        felt: 4, bane: 2,
         nm: { i: 2, l: 1 },
         dm: { i: 1, l: 0 },
         km: { i: 0, l: 2 }
@@ -29,6 +33,10 @@ var clubEntry = {
         { navn: 'Ola Nordmann', starter: 12 },
         { navn: 'Kari Hansen', starter: 9 },
         { navn: 'Per Olsen', starter: 1 }
+    ],
+    topp3aktiveTot: [
+        { navn: 'Nils Nordsmann', starter: 25 },
+        { navn: 'Ida Innvik', starter: 20 }
     ]
 };
 
@@ -74,28 +82,87 @@ assert.ok(clubHtml.indexOf('<span class="club-summary-card-window">siste 12 mån
 assert.ok(clubHtml.indexOf('<span class="club-summary-card-sub">siden 2021: 37</span>') !== -1, 'aktive sub-text');
 assert.ok(clubHtml.indexOf('<span class="club-summary-card-sub">siden 2021: 105</span>') !== -1, 'starter sub-text');
 assert.ok(clubHtml.indexOf('<span class="club-summary-card-sub">siden 2021: 18</span>') !== -1, 'topp3 sub-text');
+// Fourth card: Arrangerte stevner — arrangert.w12 big number, since-2021
+// sub-text, same window grammar as the others, after Topp-3 plasseringer.
+assert.ok(clubHtml.indexOf('<span class="club-summary-card-label">Arrangerte stevner</span>') !== -1, 'card label: Arrangerte stevner');
+assert.ok(clubHtml.indexOf('<span class="club-summary-card-value">2</span>') !== -1, 'arrangert big number is the w12 value');
+assert.ok(clubHtml.indexOf('<span class="club-summary-card-sub">siden 2021: 7</span>') !== -1, 'arrangert sub-text');
+assert.ok(clubHtml.indexOf('Topp-3 plasseringer</span>') < clubHtml.indexOf('Arrangerte stevner</span>'),
+    'arrangert card sits after Topp-3 plasseringer');
+// A v1-shaped entry (no arrangert key) renders zeros, never crashes —
+// missing keys read as 0 (the num() convention).
+var v1Entry = copy(clubEntry);
+delete v1Entry.arrangert;
+var v1Html = Summary.clubSummaryMarkup('Gammel Klubb', v1Entry);
+assert.ok(v1Html.indexOf('<span class="club-summary-card-value">0</span>') !== -1,
+    'missing arrangert reads as 0 (num convention)');
 
-// Medals section: lead total, gull/sølv/bronse chips, scope breakdown.
+// Medals section: lead total with the felt/bane branch split,
+// gull/sølv/bronse chips, scope breakdown as a compact grid.
 assert.ok(clubHtml.indexOf('club-summary-medals') !== -1, 'medals section present when medals exist');
 assert.ok(clubHtml.indexOf('>6 medaljer siden 2021<') !== -1, 'medals lead total (3+2+1)');
+assert.ok(clubHtml.indexOf('club-summary-medals-branch') !== -1, 'branch split renders as its own muted element');
+assert.ok(clubHtml.indexOf('Felt 4 · Bane 2') !== -1, 'branch split: felt + bane = gull + sølv + bronse');
 assert.ok(clubHtml.indexOf('medal medal--gold">3<') !== -1, 'gull chip count');
 assert.ok(clubHtml.indexOf('medal medal--silver">2<') !== -1, 'sølv chip count');
 assert.ok(clubHtml.indexOf('medal medal--bronze">1<') !== -1, 'bronse chip count');
-assert.ok(clubHtml.indexOf('NM: 2 individuelt, 1 lag · DM: 1 individuelt · KM: 2 lag') !== -1, 'NM/DM/KM individuelt/lag breakdown, zero parts omitted');
+// The NM/DM/KM individuelt/lag breakdown: compact grid with a header row
+// and one row per scope; zero parts render –, zero scopes are omitted.
+assert.ok(clubHtml.indexOf('club-summary-medals-grid') !== -1, 'breakdown renders as the compact grid');
+assert.ok(clubHtml.indexOf('<th scope="col">individuelt</th><th scope="col">lag</th>') !== -1,
+    'grid header row: individuelt | lag');
+assert.ok(clubHtml.indexOf('<tr><th scope="row">NM</th><td>2</td><td>1</td></tr>') !== -1, 'NM grid row');
+assert.ok(clubHtml.indexOf('<tr><th scope="row">DM</th><td>1</td><td>–</td></tr>') !== -1,
+    'DM grid row: zero lag part renders –');
+assert.ok(clubHtml.indexOf('<tr><th scope="row">KM</th><td>–</td><td>2</td></tr>') !== -1,
+    'KM grid row: zero individuelt part renders –');
+assert.ok(clubHtml.indexOf('NM: 2 individuelt, 1 lag · DM: 1 individuelt · KM: 2 lag') === -1,
+    'the old long single-line breakdown is gone');
+// A v1-shaped medaljer (no felt/bane keys) omits the branch split
+// instead of printing "Felt 0 · Bane 0".
+var v1Medals = copy(clubEntry);
+delete v1Medals.medaljer.felt;
+delete v1Medals.medaljer.bane;
+var v1MedalsHtml = Summary.clubSummaryMarkup('Gammel Klubb', v1Medals);
+assert.ok(v1MedalsHtml.indexOf('club-summary-medals-branch') === -1,
+    'missing felt/bane keys omit the branch split');
+// Medaljer without any NM/DM/KM counts omit the grid entirely.
+var noScopes = copy(clubEntry);
+noScopes.medaljer.nm = { i: 0, l: 0 };
+noScopes.medaljer.dm = { i: 0, l: 0 };
+noScopes.medaljer.km = { i: 0, l: 0 };
+var noScopesHtml = Summary.clubSummaryMarkup('Null MK', noScopes);
+assert.ok(noScopesHtml.indexOf('club-summary-medals-grid') === -1,
+    'all-zero scopes omit the breakdown grid');
 
-// Chart slot: the multi-series chart renders from the aar map.
+// Chart slot: a small heading names the metric (the chart shows starter
+// per year), then the multi-series chart renders from the aar map.
 assert.ok(clubHtml.indexOf('club-summary-chart') !== -1, 'chart slot present');
+assert.ok(clubHtml.indexOf('<h3 class="club-summary-chart-title">Starter per år</h3>') !== -1,
+    'chart heading names the metric');
 assert.ok(clubHtml.indexOf('<svg') !== -1, 'chart renders for multi-year data');
 assert.ok(clubHtml.indexOf('chart-legend') !== -1, 'chart legend present');
-assert.ok(clubHtml.indexOf('aria-label="Aktive skyttere per år: Sortland Skytterklubb"') !== -1, 'chart title names the club');
+assert.ok(clubHtml.indexOf('aria-label="Starter per år: Sortland Skytterklubb"') !== -1,
+    'chart title names the club and the metric');
+assert.ok(clubHtml.indexOf('Aktive skyttere per år') === -1,
+    'the old misleading chart title is gone');
 
-// Top-3 list: heading with its window, names, start counts (1 is
-// singular in Norwegian).
-assert.ok(clubHtml.indexOf('Våre mest aktive · siste 12 måneder') !== -1, 'top-3 heading states its window');
+// Top-3 lists: the w12 list and the siden-2021 list (topp3aktiveTot)
+// sit side-by-side in one grid, each with its window in the heading.
+assert.ok(clubHtml.indexOf('Mest aktive utøvere · siste 12 måneder') !== -1, 'w12 list heading states its window');
+assert.ok(clubHtml.indexOf('Mest aktive utøvere · siden 2021') !== -1, 'siden-2021 list heading');
+assert.ok(clubHtml.indexOf('Våre mest aktive') === -1, 'the old w12-only heading is gone');
+assert.ok(clubHtml.indexOf('club-summary-top3-grid') !== -1, 'both lists share the grid wrapper');
+assert.ok(clubHtml.indexOf('Mest aktive utøvere · siste 12 måneder') < clubHtml.indexOf('Mest aktive utøvere · siden 2021'),
+    'w12 list renders before the siden-2021 list');
 assert.ok(clubHtml.indexOf('>Ola Nordmann<') !== -1, 'top-3 name');
 assert.ok(clubHtml.indexOf('>12 starter<') !== -1, 'top-3 start count');
 assert.ok(clubHtml.indexOf('>Per Olsen<') !== -1, 'third top-3 name');
 assert.ok(clubHtml.indexOf('>1 start<') !== -1, 'Norwegian singular: 1 start');
+// The siden-2021 list uses the same row grammar.
+assert.ok(clubHtml.indexOf('>Nils Nordsmann<') !== -1, 'siden-2021 list name');
+assert.ok(clubHtml.indexOf('>25 starter<') !== -1, 'siden-2021 start count');
+assert.ok(clubHtml.indexOf('>Ida Innvik<') !== -1, 'second siden-2021 name');
 
 // Link to the full club statistics.
 assert.ok(clubHtml.indexOf('href="/klubbstatistikk?klubb=Sortland%20Skytterklubb"') !== -1, 'root-absolute link with the club encoded');
@@ -109,12 +176,27 @@ assert.ok(zeroMedalsHtml.indexOf('club-summary-medals') === -1, 'zero-medals clu
 assert.ok(zeroMedalsHtml.indexOf('medalje') === -1, 'no medal wording at all');
 assert.ok(zeroMedalsHtml.indexOf('club-summary-cards') !== -1, 'cards stay without medals');
 
-// Empty top-3 list: the list section is omitted.
+// Empty w12 list, siden-2021 list present: only the w12 list is
+// omitted — the section (and the siden-2021 list) stays.
 var emptyTop3 = copy(clubEntry);
 emptyTop3.topp3aktive = [];
 var emptyTop3Html = Summary.clubSummaryMarkup('Null MK', emptyTop3);
-assert.ok(emptyTop3Html.indexOf('club-summary-top3') === -1, 'empty top-3 omits the list');
-assert.ok(emptyTop3Html.indexOf('Våre mest aktive') === -1, 'no top-3 heading without rows');
+assert.ok(emptyTop3Html.indexOf('Mest aktive utøvere · siste 12 måneder') === -1, 'empty w12 list omits that list');
+assert.ok(emptyTop3Html.indexOf('Mest aktive utøvere · siden 2021') !== -1, 'siden-2021 list stays');
+assert.ok(emptyTop3Html.indexOf('club-summary-top3-grid') !== -1, 'the grid wrapper stays with one list');
+// Empty siden-2021 list: only that list is omitted.
+var emptyTot = copy(clubEntry);
+emptyTot.topp3aktiveTot = [];
+var emptyTotHtml = Summary.clubSummaryMarkup('Null MK', emptyTot);
+assert.ok(emptyTotHtml.indexOf('Mest aktive utøvere · siden 2021') === -1, 'empty siden-2021 list omits that list');
+assert.ok(emptyTotHtml.indexOf('Mest aktive utøvere · siste 12 måneder') !== -1, 'w12 list stays');
+// Both lists empty: the whole section is omitted.
+var bothEmpty = copy(clubEntry);
+bothEmpty.topp3aktive = [];
+bothEmpty.topp3aktiveTot = [];
+var bothEmptyHtml = Summary.clubSummaryMarkup('Null MK', bothEmpty);
+assert.ok(bothEmptyHtml.indexOf('club-summary-top3') === -1, 'both lists empty omits the whole section');
+assert.ok(bothEmptyHtml.indexOf('Mest aktive utøvere') === -1, 'no top-3 heading without rows');
 
 // Escaping: a <script> string in a club name never lands raw — it is
 // escaped in the chart title and URL-encoded in the link.
