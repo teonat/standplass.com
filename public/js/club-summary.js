@@ -1,0 +1,294 @@
+// public/js/club-summary.js
+//
+// Pure markup builders for the club-card summaries (klubbkort): the
+// club card (stat cards, medal section, activity chart, most-active
+// list, link) and the person summary (cards, level rows, club line),
+// built from the precomputed summary artifacts (klubber.json /
+// personer.json — the entry shapes are documented on each builder).
+// Everything here is a pure string builder: no DOM, no fetch, no
+// state — the host page renders and wires the markup (later tasks).
+//
+// File pattern: mode-resolve.js — a pure global-IIFE with a Node
+// require guard, no dependencies of its own. The chart slot consumes
+// StandplassChart (public/js/chart.js, loaded before this file) at
+// call time, exactly like club-stats-page.js.
+var StandplassClubSummary = (function () {
+    'use strict';
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    // Artifact numbers arrive as JSON ints; nulls and missing keys
+    // read as 0 (a year without bane activity is a zero, not a gap).
+    function num(v) {
+        var n = Number(v);
+        return isNaN(n) ? 0 : n;
+    }
+
+    // Every window label states its window — "siste 12 måneder" /
+    // "siden 2021" — never a bare "i år". The artifact window starts
+    // in 2021 (FIRST_YEAR in club-stats-page.js).
+    var SINCE_LABEL = 'siden 2021';
+    var W12_LABEL = 'siste 12 måneder';
+
+    // kf season-suffix rule: a klasseføring earned in the current
+    // season is the live one; an older one carries its season.
+    var CURRENT_SEASON = new Date().getUTCFullYear();
+
+    // Felt/bane chart colors — the same vars the klubbstatistikk
+    // drilldown chart uses, so both read as one system.
+    var SERIES_COLORS = {
+        felt: 'var(--brand-accent)',
+        bane: 'var(--chart-blue)'
+    };
+
+    // The artifact writes 'solv' (ASCII key); display is Norwegian.
+    var MEDAL_KINDS = [
+        { key: 'gull', label: 'gull', cls: 'medal--gold' },
+        { key: 'solv', label: 'sølv', cls: 'medal--silver' },
+        { key: 'bronse', label: 'bronse', cls: 'medal--bronze' }
+    ];
+    var MEDAL_SCOPES = [
+        { key: 'nm', label: 'NM' },
+        { key: 'dm', label: 'DM' },
+        { key: 'km', label: 'KM' }
+    ];
+
+    // ── Shared pieces ────────────────────────────────────────────
+
+    function medalTotal(medaljer) {
+        medaljer = medaljer || {};
+        return num(medaljer.gull) + num(medaljer.solv) + num(medaljer.bronse);
+    }
+
+    // One summary card: big value with its window stated on the card,
+    // optional since-2021 comparison as the sub-text. prefix is
+    // 'club-summary' | 'person-summary' (the CSS namespaces).
+    function cardHtml(prefix, label, value, windowText, subText) {
+        return '<div class="' + prefix + '-card">'
+            + '<span class="' + prefix + '-card-label">' + esc(label) + '</span>'
+            + '<span class="' + prefix + '-card-value">' + esc(value) + '</span>'
+            + '<span class="' + prefix + '-card-window">' + esc(windowText) + '</span>'
+            + (subText != null
+                ? '<span class="' + prefix + '-card-sub">' + esc(subText) + '</span>'
+                : '')
+            + '</div>';
+    }
+
+    function sinceSub(v) { return SINCE_LABEL + ': ' + num(v); }
+
+    function startsLabel(n) { return n === 1 ? '1 start' : n + ' starter'; }
+
+    // Medals section: lead total, gull/sølv/bronse chips (the .medal
+    // class names are the contract — existing CSS styles them), then
+    // the NM/DM/KM individuelt/lag breakdown with zero parts omitted.
+    // Omitted entirely when gull+sølv+bronse = 0.
+    function medalsSectionHtml(medaljer) {
+        medaljer = medaljer || {};
+        var total = medalTotal(medaljer);
+        if (total <= 0) { return ''; }
+        var chips = MEDAL_KINDS.filter(function (k) {
+            return num(medaljer[k.key]) > 0;
+        }).map(function (k) {
+            return '<span class="club-summary-medal-chip"><span class="medal ' + k.cls + '">'
+                + esc(num(medaljer[k.key])) + '</span>' + esc(k.label) + '</span>';
+        }).join('');
+        var scopes = MEDAL_SCOPES.map(function (s) {
+            var sc = medaljer[s.key] || {};
+            var parts = [];
+            if (num(sc.i) > 0) { parts.push(num(sc.i) + ' individuelt'); }
+            if (num(sc.l) > 0) { parts.push(num(sc.l) + ' lag'); }
+            return parts.length ? s.label + ': ' + parts.join(', ') : '';
+        }).filter(function (t) { return t !== ''; });
+        return '<div class="club-summary-medals">'
+            + '<p class="club-summary-medals-lead">'
+            + esc(total + ' ' + (total === 1 ? 'medalje' : 'medaljer') + ' ' + SINCE_LABEL) + '</p>'
+            + '<div class="club-summary-medal-chips">' + chips + '</div>'
+            + (scopes.length
+                ? '<p class="club-summary-medals-breakdown">' + esc(scopes.join(' · ')) + '</p>'
+                : '')
+            + '</div>';
+    }
+
+    // aar: { '2021': { felt: n, bane: n }, ... } → the two-series
+    // chart shape. Years sort numerically; a year present without one
+    // branch counts as 0 for that branch.
+    function chartSeriesFor(aar) {
+        aar = aar || {};
+        var years = Object.keys(aar).map(Number).sort(function (a, b) { return a - b; });
+        function pointsFor(branch) {
+            return years.map(function (y) {
+                var byYear = aar[String(y)] || {};
+                return { year: y, value: num(byYear[branch]) };
+            });
+        }
+        return [
+            { id: 'felt', label: 'Felt', points: pointsFor('felt') },
+            { id: 'bane', label: 'Bane', points: pointsFor('bane') }
+        ];
+    }
+
+    // The chart slot: chartSeriesFor's shape plus the series colors,
+    // handed to the shared multi-series chart (its <2-point guard
+    // renders the "ikke nok data" message itself).
+    function chartSectionHtml(clubName, aar) {
+        var series = chartSeriesFor(aar).map(function (s) {
+            return {
+                id: s.id,
+                label: s.label,
+                color: SERIES_COLORS[s.id] || 'var(--brand-accent)',
+                points: s.points
+            };
+        });
+        return '<div class="club-summary-chart">'
+            + StandplassChart.renderMultiSeriesChart(series, {
+                title: 'Aktive skyttere per år: ' + (clubName == null ? '' : String(clubName))
+            })
+            + '</div>';
+    }
+
+    // The club's most active shooters, w12 window — omitted when the
+    // artifact list is empty.
+    function top3SectionHtml(topp3aktive) {
+        var rows = (topp3aktive || []).filter(function (p) {
+            return p != null && p.navn != null;
+        });
+        if (!rows.length) { return ''; }
+        return '<div class="club-summary-top3">'
+            + '<h3 class="club-summary-top3-title">Våre mest aktive · ' + W12_LABEL + '</h3>'
+            + '<ol class="club-summary-top3-list">' + rows.map(function (p) {
+                return '<li class="club-summary-top3-row">'
+                    + '<span class="club-summary-top3-name">' + esc(p.navn) + '</span>'
+                    + '<span class="club-summary-top3-starts">' + esc(startsLabel(num(p.starter))) + '</span>'
+                    + '</li>';
+            }).join('') + '</ol>'
+            + '</div>';
+    }
+
+    function statsLinkHtml(clubName) {
+        var href = '/klubbstatistikk?klubb='
+            + encodeURIComponent(clubName == null ? '' : String(clubName));
+        return '<a class="club-summary-link" href="' + esc(href) + '">Se hele klubbstatistikken →</a>';
+    }
+
+    // ── Club card ────────────────────────────────────────────────
+    // entry: { w12: {aktive, starter, topp3}, tot: {same},
+    // aar: {'YYYY': {felt, bane}}, medaljer: {…}, topp3aktive:
+    // [{navn, starter}] } (a klubber.json value).
+
+    function clubSummaryMarkup(clubName, entry) {
+        entry = entry || {};
+        var w12 = entry.w12 || {};
+        var tot = entry.tot || {};
+        return '<section class="club-summary" data-club-summary>'
+            + '<div class="club-summary-cards">'
+            + cardHtml('club-summary', 'Aktive skyttere', num(w12.aktive), W12_LABEL, sinceSub(tot.aktive))
+            + cardHtml('club-summary', 'Starter', num(w12.starter), W12_LABEL, sinceSub(tot.starter))
+            + cardHtml('club-summary', 'Topp-3 plasseringer', num(w12.topp3), W12_LABEL, sinceSub(tot.topp3))
+            + '</div>'
+            + medalsSectionHtml(entry.medaljer)
+            + chartSectionHtml(clubName, entry.aar)
+            + top3SectionHtml(entry.topp3aktive)
+            + statsLinkHtml(clubName)
+            + '</section>';
+    }
+
+    // ── Person summary ───────────────────────────────────────────
+    // entry: { w12: {starter, seiere}, tot: {same},
+    // pb: {discipline: {score, aar}}, kf: {øvelse: {klasse, sesong}},
+    // klubber: [current, past…], medaljer: {…} } (a personer.json
+    // value).
+
+    var KF_FOOTNOTE = 'Klasseføring er utledet fra resultater — kan avvike fra offisiell klasseføring';
+
+    // `Finfelt: A` — the season suffix appears only when the sesong
+    // is older than the current season.
+    function kfRowHtml(ovelse, kf) {
+        var text = ovelse + ': ' + kf.klasse;
+        var sesong = kf.sesong != null ? Number(kf.sesong) : null;
+        if (sesong != null && !isNaN(sesong) && sesong < CURRENT_SEASON) {
+            text += ' (' + sesong + ')';
+        }
+        return '<li class="person-summary-level">' + esc(text) + '</li>';
+    }
+
+    // `25m finpistol: 577 (2024)` — pb rows always carry their year.
+    function pbRowHtml(discipline, pb) {
+        var text = discipline + ': ' + num(pb.score);
+        if (pb.aar != null) { text += ' (' + num(pb.aar) + ')'; }
+        return '<li class="person-summary-level">' + esc(text) + '</li>';
+    }
+
+    // Level section: one row per ladder øvelse (kf), then one per pb
+    // discipline, each group alphabetical — omitted when both empty.
+    function levelsSectionHtml(entry) {
+        var kf = entry.kf || {};
+        var pb = entry.pb || {};
+        var kfRows = Object.keys(kf).filter(function (k) {
+            return kf[k] != null && kf[k].klasse != null;
+        }).sort(function (a, b) { return a.localeCompare(b, 'no'); })
+            .map(function (k) { return kfRowHtml(k, kf[k]); });
+        var pbRows = Object.keys(pb).filter(function (d) {
+            return pb[d] != null && pb[d].score != null;
+        }).sort(function (a, b) { return a.localeCompare(b, 'no'); })
+            .map(function (d) { return pbRowHtml(d, pb[d]); });
+        if (!kfRows.length && !pbRows.length) { return ''; }
+        return '<div class="person-summary-levels">'
+            + '<h3 class="person-summary-levels-title">Nivå og personlige rekorder</h3>'
+            + '<ul class="person-summary-levels-list">' + kfRows.join('') + pbRows.join('') + '</ul>'
+            + '</div>';
+    }
+
+    // `Klubb: <current>` plus `Tidligere: …` when past clubs exist;
+    // omitted entirely without any club.
+    function clubLineHtml(klubber) {
+        var clubs = (klubber || []).filter(function (c) {
+            return c != null && String(c) !== '';
+        });
+        if (!clubs.length) { return ''; }
+        return '<p class="person-summary-club">Klubb: ' + esc(clubs[0])
+            + (clubs.length > 1
+                ? ' <span class="person-summary-club-past">Tidligere: '
+                    + esc(clubs.slice(1).join(', ')) + '</span>'
+                : '')
+            + '</p>';
+    }
+
+    function personSummaryMarkup(entry) {
+        entry = entry || {};
+        var w12 = entry.w12 || {};
+        var tot = entry.tot || {};
+        return '<section class="person-summary" data-person-summary>'
+            + '<div class="person-summary-cards">'
+            + cardHtml('person-summary', 'Starter', num(w12.starter), W12_LABEL, sinceSub(tot.starter))
+            + cardHtml('person-summary', 'Mesterskapsmedaljer', medalTotal(entry.medaljer), SINCE_LABEL, null)
+            + cardHtml('person-summary', '1.-plasser', num(w12.seiere), W12_LABEL, sinceSub(tot.seiere))
+            + '</div>'
+            + levelsSectionHtml(entry)
+            + clubLineHtml(entry.klubber)
+            + '<p class="person-summary-footnote">' + esc(KF_FOOTNOTE) + '</p>'
+            + '</section>';
+    }
+
+    // ── Not-found state ──────────────────────────────────────────
+
+    function notFoundMarkup() {
+        return '<section class="club-summary club-summary--not-found">'
+            + '<p class="ranking-status-msg">Fant ikke klubben.</p>'
+            + '</section>';
+    }
+
+    return {
+        clubSummaryMarkup: clubSummaryMarkup,
+        chartSeriesFor: chartSeriesFor,
+        personSummaryMarkup: personSummaryMarkup,
+        notFoundMarkup: notFoundMarkup
+    };
+})();
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = StandplassClubSummary;
+}
