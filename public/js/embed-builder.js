@@ -20,8 +20,15 @@ var StandplassEmbedBuilder = (function () {
             if (value == null || !SAFE_KEY.test(key)) { return; }
             attrs.push(key + '="' + escapeAttr(value) + '"');
         });
+        // klubbkort has no standalone page on standplass.com -- its
+        // fallback link goes to the klubbstatistikk page instead (the
+        // club card's home), the same hardcoded-canonical target
+        // embed.js's footer uses for this view.
+        var fallbackHref = view === 'klubbkort'
+            ? 'https://standplass.com/klubbstatistikk'
+            : 'https://standplass.com/' + view;
         return '<standplass-results ' + attrs.join(' ') + '>\n'
-            + '  <p>Laster resultater… <a href="https://standplass.com/' + view + '">Se på standplass.com</a></p>\n'
+            + '  <p>Laster resultater… <a href="' + fallbackHref + '">Se på standplass.com</a></p>\n'
             + '</standplass-results>\n'
             + '<script src="https://standplass.com/embed.js"></script>';
     }
