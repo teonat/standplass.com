@@ -1371,26 +1371,33 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     background: var(--surface-dark);
 }
 
-/* The tabs ride in the fixed header: the title takes the free space so
-   the pair and the close button keep to the right, and the header wraps
-   (title above, tabs + close below) on narrow widths instead of ever
-   scrolling away — the body is the only part that scrolls. Owner QA
-   round 2: the tabs and the close button sit in one right-aligned side
-   group that never separates — a wrapped header used to leave the ×
-   alone at a line start, parked under the first tab. */
+/* The tabs ride in the fixed header: the title block takes the free
+   space so the pair and the close button keep to the right, and the
+   header wraps (title above, tabs + close below) on narrow widths
+   instead of ever scrolling away — the body is the only part that
+   scrolls. Owner QA round 2: the tabs and the close button sit in one
+   right-aligned side group that never separates — a wrapped header
+   used to leave the × alone at a line start, parked under the first
+   tab. */
 .person-modal .comp-modal-header {
     flex-wrap: wrap;
 }
 
-.person-modal .comp-modal-title {
+/* The title wrapper holds the name (h2) and the club line so they
+   stack inside one flex item; it takes the header's free space. */
+.person-modal-title-wrap {
     flex: 1;
+    min-width: 0;
 }
 
-/* The header's club (owner QA round 2): "Name — Club", the club in
-   the title's size but muted and lighter so the name leads. */
+/* The header's club (owner follow-up to round 2): its own smaller
+   muted line just below the name — the inline "Name — Club" almost
+   always wrapped, club names are long, and this way the name line
+   stays clean while the club wraps under itself. */
 .comp-modal-title-club {
+    margin: 0.125rem 0 0;
+    font-size: 0.875rem;
     font-weight: 400;
-    font-size: 0.9em;
     color: var(--text-muted);
 }
 

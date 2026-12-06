@@ -391,6 +391,31 @@ var path = require('node:path');
         '(the person-modal header shows the current club)');
 });
 
+// ── modal header structure (source-scan pin) ───────────────────────
+// The club renders as its own smaller muted line just below the name
+// (owner follow-up to round 2: the inline "Name — Club" almost always
+// wrapped, club names are long), and the tabs + close button ride in
+// one right-aligned side group so a wrapped header never parks the ×
+// alone at a line start. Source-scan pin: the controller builds these
+// structures verbatim.
+(function () {
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/person-modal-controller.js'),
+        'utf8');
+    assert.ok(src.indexOf('person-modal-title-wrap') !== -1,
+        'the h2 and the club line share the title wrapper');
+    assert.ok(src.indexOf('comp-modal-title-club') !== -1,
+        'the club renders as a comp-modal-title-club element');
+    assert.ok(src.indexOf('person-modal-header-side') !== -1,
+        'tabs and close button share the header side group');
+    var css = fs.readFileSync(
+        path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+    assert.ok(css.indexOf('.comp-modal-title-club') !== -1,
+        'styles.css styles the header club line (smaller, muted)');
+    assert.ok(css.indexOf('.person-modal-title-wrap') !== -1,
+        'styles.css styles the title wrapper');
+})();
+
 // ── select-all normalization (source-scan pin) ──────────────────────
 // makeCheckboxDropdown's select-all passes the normalized id array of
 // its items — mountFilterDropdown's wrapper passes it through and the

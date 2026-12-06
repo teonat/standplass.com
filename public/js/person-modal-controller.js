@@ -97,18 +97,25 @@ var StandplassPersonModalController = (function () {
             if (modalOpener) { modalOpener.focus(); modalOpener = null; }
         }
 
-        function showModal(title, body, headerExtras) {
+        function showModal(title, body, headerExtras, clubLine) {
             ensureModalEl();
-            // The tabs and the close button ride in one right-aligned
-            // side group that never separates (owner QA round 2: at
-            // ~516px a wrapped header left the × alone at a line
-            // start, parked under the first tab). The header still
-            // wraps — title above, the side group below — but the ×
-            // is always the group's right edge, top-right in every
-            // width.
+            // Header structure (owner QA round 2 + follow-up): the
+            // name (h2) and the club line share one title wrapper —
+            // the club renders as its own smaller muted line just
+            // below the name, because the inline "Name — Club"
+            // almost always wrapped (club names are long). The tabs
+            // and the close button ride in one right-aligned side
+            // group that never separates (at ~516px a wrapped header
+            // left the × alone at a line start, parked under the
+            // first tab). The header still wraps — title block
+            // above, the side group below — but the × is always the
+            // group's right edge, top-right in every width.
             modalEl.innerHTML = '<div class="person-modal-shell">'
                 + '<div class="comp-modal-header">'
+                + '<div class="person-modal-title-wrap">'
                 + '<h2 class="comp-modal-title" id="' + cfg.idPrefix + '-person-modal-title">' + title + '</h2>'
+                + (clubLine || '')
+                + '</div>'
                 + '<div class="person-modal-header-side">'
                 + (headerExtras || '')
                 + '<button type="button" class="comp-modal-close" id="' + cfg.idPrefix + '-person-modal-close" aria-label="Lukk">×</button>'
@@ -767,15 +774,16 @@ var StandplassPersonModalController = (function () {
                     }
                 }
                 var resolvedName = canonicalName || fallbackName || personName;
-                // Header club (owner QA round 2): the club on the
-                // person's latest start — the same
+                // Header club (owner QA round 2 + follow-up): the
+                // club on the person's latest start — the same
                 // newest-last-appearance-first convention the
                 // persons artifact uses for klubber[0], with the
                 // canonical id's rows preferred (an old-id deep link
                 // keeps the current-era club) and alphabetical
                 // tie-breaks. Derived from the loaded year rows, so
                 // it renders with the header, before any artifact
-                // fetch; tidligere klubber (the artifact's
+                // fetch — as its own smaller muted line below the
+                // name; tidligere klubber (the artifact's
                 // klubber[1:]) stay in the Sammendrag body.
                 var resolvedClub = (function () {
                     function bestClub(filter) {
@@ -805,10 +813,10 @@ var StandplassPersonModalController = (function () {
                            })
                         || bestClub(null);
                 })();
-                var titleHtml = esc(resolvedName || 'Ukjent skytter')
-                    + (resolvedClub
-                        ? ' <span class="comp-modal-title-club">— ' + esc(resolvedClub) + '</span>'
-                        : '');
+                var titleHtml = esc(resolvedName || 'Ukjent skytter');
+                var clubLine = resolvedClub
+                    ? '<p class="comp-modal-title-club">' + esc(resolvedClub) + '</p>'
+                    : '';
                 // initialDisc applies on direct opens even when open()
                 // passed a metric-only urlFilters (an entry point's chart
                 // request); a p_disc deep link is the only override.
@@ -816,7 +824,8 @@ var StandplassPersonModalController = (function () {
                     filters.discs = StandplassPersonModal.resolveInitialFilter(initialDisc, knownValues('discipline'));
                 }
                 modalDisplayName = resolvedName || modalDisplayName;
-                showModal(titleHtml, personModalBodyMarkup(), personModalTabsMarkup());
+                showModal(titleHtml, personModalBodyMarkup(),
+                          personModalTabsMarkup(), clubLine);
                 wirePersonModalFilters();
                 var switchTab = wirePersonTabs();
                 if (personTab === 'sammendrag') { switchTab('sammendrag'); }
