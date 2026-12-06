@@ -245,7 +245,8 @@ var StandplassEmbed = (function () {
         '/js/filter-widgets.js', '/js/url-state.js', '/js/mode-resolve.js',
         '/js/embed-builder.js', '/js/stevner-page.js', '/js/comp-modal.js',
         '/js/resultfile-modal.js',
-        '/js/nsf-orgs.js', '/js/klubb-discipline-groups.js', '/js/terminliste-page.js'
+        '/js/nsf-orgs.js', '/js/klubb-discipline-groups.js', '/js/terminliste-page.js',
+        '/js/chart.js'
     ];
     var dependenciesPromise = null;
     // `absolute` is set by the caller, not sniffed from location.hostname --
