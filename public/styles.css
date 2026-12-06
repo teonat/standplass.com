@@ -1477,6 +1477,90 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     color: var(--text-muted);
 }
 
+/* ── Person modal — Sammendrag tab ── */
+/* The persons-artifact summary (personSummaryMarkup, club-summary.js):
+   the klubbkort/drilldown card grammar on the modal's narrower column —
+   same tokens and card parts, tighter spacing (the drilldown panel sits
+   on the page's --surface-page; this one sits inside the shell, whose
+   --surface-card fill the cards share, so their borders carry the card
+   reading — the person-meritt chip idiom). All colors come from
+   theme-aware custom properties, so dark mode needs no overrides
+   here. */
+.person-summary { margin: 0; }
+.person-summary-cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.5rem;
+    margin: 0 0 0.75rem;
+}
+@media (max-width: 700px) {
+    .person-summary-cards { grid-template-columns: repeat(2, 1fr); }
+}
+.person-summary-card {
+    background: var(--surface-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.75rem 0.5rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+.person-summary-card-label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.person-summary-card-value {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.1;
+}
+.person-summary-card-window,
+.person-summary-card-sub {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+.person-summary-card-sub {
+    border-top: 1px solid var(--border-faint);
+    padding-top: 0.25rem;
+}
+/* Nivå and personlige rekorder: the top3 block's surface and title
+   treatment, list rows at the meritt row's font size. */
+.person-summary-levels {
+    background: var(--surface-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.75rem 1rem;
+    margin: 0 0 0.75rem;
+}
+.person-summary-levels-title {
+    margin: 0 0 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.person-summary-levels-list { margin: 0; padding-left: 1.25rem; }
+.person-summary-level {
+    padding: 0.15rem 0;
+    font-size: 0.9375rem;
+}
+.person-summary-club {
+    margin: 0 0 0.75rem;
+    font-size: 0.9375rem;
+}
+.person-summary-club-past { color: var(--text-muted); }
+.person-summary-footnote {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
 /* A tab with nothing to show greys out and goes inert (the JS sets
    the inert attribute). Inert also suppresses pointer events, so a
    not-allowed cursor can never fire — the dim itself has to carry

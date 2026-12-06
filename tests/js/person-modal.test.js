@@ -1077,6 +1077,28 @@ var stevnerSrc = fs.readFileSync(path.resolve(__dirname, '../../public/js/stevne
 assert.ok(stevnerSrc.indexOf("sammendragOrigin: mestereOrigin.replace(/\\/data$/, '')") !== -1,
     'stevner-page passes the artifact origin, derived like aliasesOrigin');
 
+// The Sammendrag panel's styles (review finding: the tab must not ship
+// unstyled) — the club-summary card grammar on the modal's column,
+// covering every class personSummaryMarkup emits.
+var sammendragCss = fs.readFileSync(path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+['.person-summary ',
+ '.person-summary-cards',
+ '.person-summary-card ',
+ '.person-summary-card-label',
+ '.person-summary-card-value',
+ '.person-summary-card-window',
+ '.person-summary-card-sub',
+ '.person-summary-levels',
+ '.person-summary-levels-title',
+ '.person-summary-levels-list',
+ '.person-summary-level ',
+ '.person-summary-club ',
+ '.person-summary-club-past',
+ '.person-summary-footnote'].forEach(function (sel) {
+    assert.ok(sammendragCss.indexOf(sel) !== -1,
+        'styles.css styles the Sammendrag panel (' + sel.trim() + ')');
+});
+
 // --- controller wiring: the alias resolver warms at create ----------------
 // ensureAliasResolver memoizes the alias-file fetch lazily, so the
 // first person click used to pay the round trip. Source pin: create()
