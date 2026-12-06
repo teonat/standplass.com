@@ -51,6 +51,22 @@ var StandplassClubStats = (function () {
         return luftOnly;
     }
 
+    // A placeholder row is the result system's entry for a DNS/DNF
+    // (87% correlate with a utfall sidecar entry for the same
+    // person+comp): a non-positive score with junk siblings (the
+    // "position 1" of a shooter who never fired). Not activity —
+    // no start, no shooter, no placement, no attendance — anywhere
+    // the Sammendrag artifacts count (owner ruling 2026-12-06, the
+    // PB-of-0 find). A null score passes through: the year files
+    // always carry a numeric score, and tests use null as
+    // don't-care. Applied to every aggregate (charts, toplists,
+    // top-3 lists, age series) so the drilldown agrees with the
+    // Sammendrag's numbers; the row tables still show the submitted
+    // rows as-is.
+    function isPlaceholderResultRow(row) {
+        return row && row.score != null && row.score <= 0;
+    }
+
     // rowsByYear: [{ year, rows }] — rows in scope (national or one
     // club). Per year: unique personIds, age = year − birthYear, null or
     // absent birth year excluded, ages below the shooter's floor
@@ -84,6 +100,7 @@ var StandplassClubStats = (function () {
             (ye.rows || []).forEach(function (r) {
                 var pid = r.personId;
                 if (!pid || seen[pid]) { return; }
+                if (isPlaceholderResultRow(r)) { return; }
                 seen[pid] = true;
                 var by = birthyearFor(pid);
                 if (by == null) { return; } // not collected or API has none
@@ -204,6 +221,7 @@ var StandplassClubStats = (function () {
     function computeClubStats(rows, compOrganizerById) {
         var clubs = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             var name = r.club || 'Ukjent';
             if (!clubs[name]) {
                 clubs[name] = {
@@ -372,6 +390,7 @@ var StandplassClubStats = (function () {
         var cells = {};               // disc -> class -> { shooters: {pid: true}, starts: n }
         var shooterClassStarts = {};  // disc -> pid -> class -> startCount
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (!r.club || StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (!r.discipline || !r.class) { return; }
             var cls = effectiveClass(r);
@@ -444,6 +463,7 @@ var StandplassClubStats = (function () {
         var target = StandplassStevnerPage.normalizeClub(clubName);
         var shooters = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (!r.personId) { return; }
             var s = shooters[r.personId];
@@ -489,6 +509,7 @@ var StandplassClubStats = (function () {
         var members = {}, external = {}, all = {};
         var memberStarts = 0, externalStarts = 0, totalStarts = 0;
         (comp.results || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             totalStarts++;
             var isMember = StandplassStevnerPage.normalizeClub(r.club) === target;
             if (isMember) { memberStarts++; } else { externalStarts++; }
@@ -738,6 +759,7 @@ var StandplassClubStats = (function () {
         var target = StandplassStevnerPage.normalizeClub(clubName);
         var shooters = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (!r.club || StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (r.position == null) { return; }
             var pos = Number(r.position);
@@ -1802,19 +1824,25 @@ var StandplassClubStats = (function () {
                 ? '<p class="club-stats-note">' + activeYear + ': foreløpig, oppdateres jevnlig.</p>'
                 : '';
 
-            // Summary cards: true national totals for the selected year/program
+            // Summary cards: true national totals for the selected
+            // year/program. Placeholder rows (score-0 DNS/DNF) are
+            // not activity — skipped so the cards agree with the
+            // artifacts' semantics.
             var allRows = getRowsForYear(activeYear, activeProgram);
             var nationalShooters = {};
             var nationalComps = {};
             var nationalClubs = {};
+            var nationalStarts = 0;
             allRows.forEach(function (r) {
+                if (isPlaceholderResultRow(r)) { return; }
+                nationalStarts++;
                 if (r.personId) { nationalShooters[r.personId] = true; }
                 if (r.competitionId) { nationalComps[r.competitionId] = true; }
                 if (r.club) { nationalClubs[r.club] = true; }
             });
             var summaryHtml = '<div class="club-stats-summary">'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalShooters).length + '</span><span class="club-stats-summary-label">Unike skyttere</span></div>'
-                + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + allRows.length + '</span><span class="club-stats-summary-label">Starter</span></div>'
+                + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + nationalStarts + '</span><span class="club-stats-summary-label">Starter</span></div>'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalComps).length + '</span><span class="club-stats-summary-label">Stevner</span></div>'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalClubs).length + '</span><span class="club-stats-summary-label">Aktive klubber</span></div>'
                 + '</div>';
@@ -2072,9 +2100,11 @@ var StandplassClubStats = (function () {
             var rows = getRowsForYear(activeYear, activeProgram);
             var topShooters = computeShooterActivity(rows, resolved, clubCompIds);
 
-            // Øvelsesfordeling — track starts AND unique shooters per discipline
+            // Øvelsesfordeling — track starts AND unique shooters per
+            // discipline (placeholder rows are not activity).
             var discData = {};
             rows.forEach(function (r) {
+                if (isPlaceholderResultRow(r)) { return; }
                 if (StandplassStevnerPage.normalizeClub(r.club) !== StandplassStevnerPage.normalizeClub(resolved)) { return; }
                 if (!r.discipline) { return; }
                 if (!discData[r.discipline]) { discData[r.discipline] = { starts: 0, shooters: {} }; }

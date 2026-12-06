@@ -64,6 +64,33 @@ assert.strictEqual(stats['Klubb A'].uniqueShooters, 3, 'personId dedup: p1 appea
 // Same person with multiple results in one competition counts multiple starts
 assert.strictEqual(stats['Klubb A'].totalStarts, 5, 'multiple starts per competition counted separately');
 
+// ── computeClubStats: placeholder rows are not activity ────────────────
+// The result system submits score-0 placeholder rows for DNS/DNF
+// entries; the Sammendrag artifacts drop them (owner ruling
+// 2026-12-06 — the owner's PB-of-0 find), so the drilldown's charts
+// and toplists must drop them too or the numbers disagree (owner
+// find round 2: bane 2025 skyttere 33 on Detaljert vs 30 on
+// Sammendrag — three placeholder-only shooters).
+var placeholderRows = [
+    // A DNS row: position 1 is junk (alone in the class), score 0.
+    { personId: 'pdns', name: 'Didrik', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 1, competition: 'Vårfelt', competitionId: 'c9', score: 0 },
+    { personId: 'pneg', name: 'Nils', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 2, competition: 'Vårfelt', competitionId: 'c9', score: -5 },
+    { personId: 'pok', name: 'Oda', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 3, competition: 'Vårfelt', competitionId: 'c9', score: 87 }
+];
+var phStats = CS.computeClubStats(placeholderRows);
+assert.strictEqual(phStats['Klubb D'].uniqueShooters, 1,
+    'only the scored shooter counts as a shooter');
+assert.strictEqual(phStats['Klubb D'].totalStarts, 1,
+    'placeholder rows are not starts');
+assert.strictEqual(phStats['Klubb D'].topThree, 1,
+    'a placeholder\'s junk position never counts as a top-3');
+var onlyPlaceholder = CS.computeClubStats([
+    { personId: 'px', name: 'Per', club: 'Klubb E', discipline: 'Finfelt',
+      class: 'A', position: 1, competition: 'Vårfelt',
+      competitionId: 'c9', score: 0 }]);
+assert.strictEqual(onlyPlaceholder['Klubb E'], undefined,
+    'a placeholder-only club counts nowhere (artifact parity)');
+
 // Empty data
 var emptyStats = CS.computeClubStats([]);
 assert.strictEqual(Object.keys(emptyStats).length, 0, 'empty rows → empty stats');
@@ -328,7 +355,10 @@ var distRows = [
     { personId: 's2', name: 'T96', club: 'Odda PK', discipline: 'T96 fin', class: 'A', applicableForClassification: true },
     // Other club must be ignored; missing class skipped
     { personId: 'x1', name: 'X', club: 'Anna klubb', discipline: 'Finfelt', class: 'C', applicableForClassification: true },
-    { personId: 'x2', name: 'Y', club: 'Odda PK', discipline: 'Finfelt', class: '', applicableForClassification: true }
+    { personId: 'x2', name: 'Y', club: 'Odda PK', discipline: 'Finfelt', class: '', applicableForClassification: true },
+    // Placeholder rows (score-0 DNS/DNF) are not activity — the
+    // class on such a row is a registration, never a start.
+    { personId: 'd1', name: 'Didrik', club: 'Odda PK', discipline: 'Finfelt', class: 'A', applicableForClassification: true, score: 0 }
 ];
 
 var dist = CS.computeClassDistribution(distRows, 'Odda PK');
@@ -343,6 +373,7 @@ function distCell(disc, cls) {
 // shooters left) is not displayed at all.
 assert.strictEqual(distCell('Finfelt', 'A').shooters, 1, 'Finfelt A: g1 (modal)');
 assert.strictEqual(distCell('Finfelt', 'A').starts, 2, 'Finfelt A: g1 skill-class starts');
+assert.strictEqual(distCell('Finfelt', 'A').shooters, 1, 'Finfelt A: d1\'s score-0 DNS row never counts as a shooter or start');
 assert.strictEqual(distCell('Finfelt', 'B').shooters, 1, 'Finfelt B: m1 modal B (3 > 1)');
 assert.strictEqual(distCell('Finfelt', 'B').starts, 4, 'Finfelt B: m1 starts attributed to modal (3 B + 1 C)');
 assert.strictEqual(distCell('Finfelt', 'C'), null, 'Finfelt C: no modal shooters, no row');
@@ -404,6 +435,19 @@ var evilDist = CS.renderClassDistributionHtml([
 assert.ok(evilDist.indexOf('&lt;img') >= 0 && evilDist.indexOf('<img') < 0, 'discipline string is escaped');
 
 // ── computeTopThreeRanking ────────────────────────────────────────────
+
+// Placeholder rows are not placements (owner ruling 2026-12-06): a
+// DNS row's submitted "position 1" is junk — the artifacts drop it,
+// so the drilldown's top-3 lists must too.
+var dnsTopRanking = CS.computeTopThreeRanking([
+    { personId: 'q1', name: 'Quinn', club: 'K1', discipline: 'Finfelt', class: 'A', position: 1, score: 0 },
+    { personId: 'q2', name: 'Rita', club: 'K1', discipline: 'Finfelt', class: 'A', position: 2, score: 90 }
+], 'K1', null);
+assert.strictEqual(dnsTopRanking.length, 1,
+    'the DNS row\'s shooter never enters the ranking');
+assert.strictEqual(dnsTopRanking[0].personId, 'q2');
+assert.strictEqual(dnsTopRanking[0].total, 1,
+    'the real 2nd place still counts');
 
 var topRows = [
     // Alice: 2 in Finfelt A + 1 in Spesialpistol (dummy-A -> Åpen column)
@@ -686,7 +730,11 @@ var maActivity = CS.computeShooterActivity([
     { personId: 'p2', name: 'Bob', club: 'Klubb X', competitionId: 'c2' },
     { personId: 'p2', name: 'Bob', club: 'Klubb X' },
     { personId: 'p3', name: 'Eve', club: 'Annen klubb', competitionId: 'c1' },
-    { name: 'Uten id', club: 'Klubb X', competitionId: 'c1' }
+    { name: 'Uten id', club: 'Klubb X', competitionId: 'c1' },
+    // A score-0 placeholder row (DNS/DNF): not a start (owner
+    // ruling 2026-12-06 — the Sammendrag lists drop them, so the
+    // Detaljert lists must agree).
+    { personId: 'p2', name: 'Bob', club: 'Klubb X', competitionId: 'c3', score: 0 }
 ], 'Klubb X', { c1: true });
 assert.strictEqual(maActivity.length, 2, 'mest aktive data: other-club shooters and personId-less rows excluded');
 assert.deepEqual(maActivity[0], { personId: 'p1', name: 'Alice', stevner: 2, clubStevner: 1, otherStevner: 1, starts: 3, clubStarts: 2, otherStarts: 1 },
@@ -788,6 +836,17 @@ assert.strictEqual(orgAnomaly.memberStarts, 1);
 assert.strictEqual(orgAnomaly.externalStarts, 1);
 assert.strictEqual(orgAnomaly.totalStarts, 2,
     'arrangerte data: start splits count result rows — the both-clubs anomaly is a start in each');
+
+// A score-0 placeholder row (DNS/DNF) is not a start and not a
+// deltaker (owner ruling 2026-12-06 — same rule as the artifacts).
+var orgPlaceholder = CS.organizedCompRow({ id: 'c-dns', title: 'DNS-stevnet', results: [
+    { personId: 'pd', club: 'Klubb X', score: 0 },
+    { personId: 'pr', club: 'Klubb X', score: 90 }
+] }, 'Klubb X');
+assert.strictEqual(orgPlaceholder.totalStarts, 1,
+    'arrangerte data: a placeholder row is not a start');
+assert.strictEqual(orgPlaceholder.memberParticipants, 1,
+    'arrangerte data: the placeholder\'s shooter is not a deltaker');
 
 var orgSpec = CS.organizedCompsTableSpec(orgRows, 'Klubb X');
 assert.strictEqual(orgSpec.ariaLabel, 'Arrangerte stevner for Klubb X', 'arrangerte: aria-label');
@@ -961,6 +1020,21 @@ assert.strictEqual(CS.isLuftDiscipline(''), false);
     assert.strictEqual(series[1].count, 1, 'null birth year excluded');
     assert.strictEqual(series[2].count, 1, 'absent-from-map birth year excluded');
     assert.strictEqual(series[2].avg, 13);
+})();
+
+// Placeholder rows are not participation: a shooter whose only row
+// is a score-0 DNS never enters the age series (the artifacts drop
+// them; the chart agrees with the Sammendrag's counts).
+(function () {
+    var series = CS.computeAgeSeries(
+        [{ year: 2025, rows: [
+            { personId: 'adns', score: 0 },
+            { personId: 'aok', score: 88 }] }],
+        {}, { adns: 1990, aok: 1980 });
+    assert.strictEqual(series.length, 1);
+    assert.strictEqual(series[0].count, 1,
+        'a placeholder-only shooter is not in the age series');
+    assert.strictEqual(series[0].avg, 45);
 })();
 
 // Floors: luft-only shooters are plausible from age 9, powder from 11.
