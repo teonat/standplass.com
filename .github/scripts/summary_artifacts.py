@@ -37,8 +37,20 @@ Everything the summary generator builds starts from two ideas:
   at completed seasons' ends against LADDER_KRAV — and returns the
   class held after the last completed season plus the last entry's
   season.
+
+- Counts, medals and artifact assembly: window_bounds() gives the
+  rolling 12-month window the w12 stats live in; iter_mestere()
+  walks the mestere-*.json sidecars and yields one row per
+  individual podium placing and one per team member (the member's
+  personId and club, canonicalized); medal_counts() folds those
+  rows into the gull/sølv/bronse + NM/DM/KM individuelt/lag shape;
+  build_clubs_artifact() / build_persons_artifact() assemble the
+  klubber.json / personer.json payloads (the shapes the club-card
+  markup consumes) from the flat entries, the grouped comps, the
+  plausibility bands and the mestere rows.
 """
 
+import datetime
 import json
 import os
 import re
@@ -370,3 +382,326 @@ def infer_current_class(entries, current_season):
 
     return {'klasse': held,
             'sesong': max(row['season'] for row in rows)}
+
+
+# Mestere index sections, in walk order. The plain keys hold
+# individual podium rows; the Lag-suffixed keys hold team rows.
+_MESTERE_SECTIONS = ('km', 'kmLag', 'nm', 'nmLag', 'dm', 'dmLag')
+
+# Mestere medal names (as written in the files) -> the artifact's
+# ASCII keys ('Sølv' becomes 'solv').
+_MEDAL_KEYS = {'Gull': 'gull', 'Sølv': 'solv', 'Bronse': 'bronse'}
+
+
+def window_bounds(today):
+    """The rolling 12-month window ending today, as
+    ('YYYY-MM-DD', 'YYYY-MM-DD') — 12 months back to the same day
+    (Feb 29 clamps to Feb 28), both ends inclusive."""
+    try:
+        start = today.replace(year=today.year - 1)
+    except ValueError:            # Feb 29 onto a non-leap year
+        start = today.replace(year=today.year - 1, day=28)
+    return start.isoformat(), today.isoformat()
+
+
+def iter_mestere(data_dir, alias_map):
+    """Yield one row per championship-medal placing in
+    {data_dir}/{felt,bane}/mestere-*.json (mestere files only — year
+    files, utfall-* and birthyears.json are never walked).
+
+    Individual sections (km/nm/dm) yield one row per podium placing;
+    team sections (kmLag/nmLag/dmLag) yield one row per team member
+    with the member's personId and club (never the team row's own).
+    Every personId is canonicalized through the alias map.
+
+    Each row: {scope 'nm'|'dm'|'km', lag bool, medal
+    'Gull'|'Sølv'|'Bronse', personId, name, club, year}."""
+    for branch in ('felt', 'bane'):
+        branch_dir = os.path.join(data_dir, branch)
+        if not os.path.isdir(branch_dir):
+            continue
+        for file_name in sorted(os.listdir(branch_dir)):
+            if not (file_name.startswith('mestere-')
+                    and file_name.endswith('.json')):
+                continue
+            with open(os.path.join(branch_dir, file_name),
+                      encoding='utf-8') as f:
+                data = json.load(f)
+            year = data.get('year')
+            for comp in data.get('comps') or []:
+                for section in _MESTERE_SECTIONS:
+                    lag = section.endswith('Lag')
+                    scope = section[:-3] if lag else section
+                    for group in comp.get(section) or []:
+                        for podium in group.get('podium') or []:
+                            if lag:
+                                members = podium.get('members') or []
+                                for member in members:
+                                    yield {
+                                        'scope': scope,
+                                        'lag': True,
+                                        'medal': podium.get('medal'),
+                                        'personId': canonical(
+                                            alias_map,
+                                            member.get('personId')),
+                                        'name': member.get('name'),
+                                        'club': member.get('club'),
+                                        'year': year,
+                                    }
+                            else:
+                                yield {
+                                    'scope': scope,
+                                    'lag': False,
+                                    'medal': podium.get('medal'),
+                                    'personId': canonical(
+                                        alias_map,
+                                        podium.get('personId')),
+                                    'name': podium.get('name'),
+                                    'club': podium.get('club'),
+                                    'year': year,
+                                }
+
+
+def empty_medals():
+    """The zeroed medaljer shape (a fresh dict per call): totals per
+    medal colour plus individuelt/lag per scope."""
+    return {
+        'gull': 0, 'solv': 0, 'bronse': 0,
+        'nm': {'i': 0, 'l': 0},
+        'dm': {'i': 0, 'l': 0},
+        'km': {'i': 0, 'l': 0},
+    }
+
+
+def medal_counts(rows):
+    """Fold iter_mestere rows into a fresh empty_medals() dict: each
+    row counts once towards its medal colour and once towards its
+    scope's individuelt/lag slot (a team row is already expanded to
+    one row per member, so a 3-member team podium counts 3 rows)."""
+    counts = empty_medals()
+    for row in rows:
+        medal = _MEDAL_KEYS.get(row['medal'])
+        if medal is not None:
+            counts[medal] += 1
+        counts[row['scope']]['l' if row['lag'] else 'i'] += 1
+    return counts
+
+
+def _podium(position):
+    """True when a result position is a topp-3 placing (1–3)."""
+    return position in (1, 2, 3)
+
+
+def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
+    """Assemble the klubber.json payload: {'generatedAt', 'vindu',
+    'klubber': {club name: entry}}.
+
+    entries — flat rows from iter_entries (walked once); comps and
+    bands are accepted for signature symmetry with
+    build_persons_artifact but are not used: the club counts need no
+    validity filter. mestere_rows — iter_mestere output, grouped by
+    club. today — a datetime.date; the w12 stats live in
+    window_bounds(today).
+
+    Club entry: {'w12': {'aktive', 'starter', 'topp3'}, 'tot': same,
+    'aar': {'<season>': {'felt': n, 'bane': n}}, 'medaljer': <medals
+    shape>, 'topp3aktive': [{'navn', 'starter'}] <= 3}. aktive =
+    distinct personIds with >= 1 entry (in window for w12, ever for
+    tot); starter = entries; topp3 = positions 1-3; topp3aktive =
+    the club's top w12 shooters by starter count, descending, ties
+    alphabetical (navn from the shooter's latest in-window entry).
+    Rows without a club and medal rows without a club never count;
+    a medal-only club still gets an entry, zeroed."""
+    fra, til = window_bounds(today)
+    clubs = {}
+    w12_persons = {}   # club -> personId -> {'starter', 'navn', 'date'}
+
+    def stats(club):
+        if club not in clubs:
+            clubs[club] = {
+                'w12': {'aktive': set(), 'starter': 0, 'topp3': 0},
+                'tot': {'aktive': set(), 'starter': 0, 'topp3': 0},
+                'aar': {},
+                'medaljer': empty_medals(),
+            }
+        return clubs[club]
+
+    for entry in entries:
+        club = entry['club']
+        if not club:
+            continue
+        club_stats = stats(club)
+        person = entry['personId']
+        position = entry['position']
+        club_stats['tot']['starter'] += 1
+        club_stats['tot']['aktive'].add(person)
+        if _podium(position):
+            club_stats['tot']['topp3'] += 1
+        by_year = club_stats['aar'].setdefault(
+            str(entry['season']), {'felt': 0, 'bane': 0})
+        by_year[entry['branch']] += 1
+        if fra <= entry['date'] <= til:
+            club_stats['w12']['starter'] += 1
+            club_stats['w12']['aktive'].add(person)
+            if _podium(position):
+                club_stats['w12']['topp3'] += 1
+            persons = w12_persons.setdefault(club, {})
+            person_stats = persons.get(person)
+            if person_stats is None:
+                persons[person] = person_stats = {
+                    'starter': 0, 'navn': None, 'date': None}
+            person_stats['starter'] += 1
+            if person_stats['date'] is None or entry['date'] >= person_stats['date']:
+                person_stats['date'] = entry['date']
+                person_stats['navn'] = entry['name']
+
+    medals_by_club = {}
+    for row in mestere_rows:
+        if not row['club']:
+            continue
+        medals_by_club.setdefault(row['club'], []).append(row)
+    for club, rows in medals_by_club.items():
+        stats(club)['medaljer'] = medal_counts(rows)
+
+    result = {}
+    for club, club_stats in clubs.items():
+        ranked = sorted(
+            w12_persons.get(club, {}).values(),
+            key=lambda person: (-person['starter'], person['navn'] or ''))
+        result[club] = {
+            'w12': {'aktive': len(club_stats['w12']['aktive']),
+                    'starter': club_stats['w12']['starter'],
+                    'topp3': club_stats['w12']['topp3']},
+            'tot': {'aktive': len(club_stats['tot']['aktive']),
+                    'starter': club_stats['tot']['starter'],
+                    'topp3': club_stats['tot']['topp3']},
+            'aar': club_stats['aar'],
+            'medaljer': club_stats['medaljer'],
+            'topp3aktive': [{'navn': person['navn'],
+                             'starter': person['starter']}
+                            for person in ranked[:3]],
+        }
+    return {
+        'generatedAt': today.isoformat(),
+        'vindu': {'fra': fra, 'til': til},
+        'klubber': result,
+    }
+
+
+def build_persons_artifact(entries, comps, bands, mestere_rows, today):
+    """Assemble the personer.json payload: {'generatedAt', 'vindu',
+    'personer': {canonical personId: entry}}.
+
+    entries — flat rows from iter_entries (walked once); comps —
+    group_by_comp output with attach_pct applied; bands —
+    derive_plausibility_bands output (together they pick the valid
+    comps behind kf); mestere_rows — iter_mestere output, grouped by
+    canonical personId. today — a datetime.date: w12 stats live in
+    window_bounds(today) and kf's in-progress season is today.year.
+
+    Person entry: {'w12': {'starter', 'seiere'}, 'tot': same, 'pb':
+    {'<pb discipline>': {'score', 'aar'}}, 'kf': {'<ladder
+    øvelse>': {'klasse', 'sesong'}}, 'klubber': [display names,
+    last-appearance descending — current first], 'medaljer': <medals
+    shape>}. starter = entries; seiere = position 1; pb = the max
+    score per 'pb'-classified discipline (all years, both branches —
+    on a tie the latest season wins) with the season it was shot;
+    kf = infer_current_class per ladder øvelse over valid comps only
+    (current_season = today.year; øvelser with no ladder-class entry
+    are omitted); klubber = clubs with >= 1 entry, newest
+    last-appearance first, ties alphabetical. Entries without a
+    personId never count; a medal-only person still gets an entry,
+    zeroed."""
+    fra, til = window_bounds(today)
+    persons = {}
+
+    def stats(person_id):
+        if person_id not in persons:
+            persons[person_id] = {
+                'w12': {'starter': 0, 'seiere': 0},
+                'tot': {'starter': 0, 'seiere': 0},
+                'pb': {},
+                'kf': {},
+                'klubber': {},
+                'medaljer': empty_medals(),
+            }
+        return persons[person_id]
+
+    for entry in entries:
+        person_id = entry['personId']
+        if not person_id:
+            continue
+        person_stats = stats(person_id)
+        win = fra <= entry['date'] <= til
+        won = entry['position'] == 1
+        person_stats['tot']['starter'] += 1
+        if won:
+            person_stats['tot']['seiere'] += 1
+        if win:
+            person_stats['w12']['starter'] += 1
+            if won:
+                person_stats['w12']['seiere'] += 1
+        club = entry['club']
+        if club:
+            last = person_stats['klubber'].get(club)
+            if last is None or entry['date'] >= last:
+                person_stats['klubber'][club] = entry['date']
+        discipline = entry['discipline']
+        if classify_discipline(discipline) == 'pb':
+            score = entry['score']
+            if score is not None:
+                best = person_stats['pb'].get(discipline)
+                if (best is None or score > best['score']
+                        or (score == best['score']
+                            and entry['season'] > best['aar'])):
+                    person_stats['pb'][discipline] = {
+                        'score': score, 'aar': entry['season']}
+
+    # kf — the shooter's ladder-øvelse rows from valid comps only,
+    # simulated with today's year as the in-progress season.
+    current_season = today.year
+    ladder_rows = {}
+    for comp in comps:
+        if comp['discipline'] not in LADDER_DISCIPLINES:
+            continue
+        if not comp_is_valid(comp, bands):
+            continue
+        for row in comp['rows']:
+            if not row['personId']:
+                continue
+            ladder_rows.setdefault(
+                (row['personId'], comp['discipline']), []).append(row)
+    for (person_id, discipline), rows in ladder_rows.items():
+        current = infer_current_class(rows, current_season)
+        if current is not None:
+            stats(person_id)['kf'][discipline] = current
+
+    medals_by_person = {}
+    for row in mestere_rows:
+        if not row['personId']:
+            continue
+        medals_by_person.setdefault(row['personId'], []).append(row)
+    for person_id, rows in medals_by_person.items():
+        stats(person_id)['medaljer'] = medal_counts(rows)
+
+    result = {}
+    for person_id, person_stats in persons.items():
+        # Last-appearance descending; alphabetical tie-break (a
+        # stable second sort keeps the alphabetical order for clubs
+        # sharing the same last date).
+        ordered = sorted(person_stats['klubber'].items(),
+                          key=lambda item: item[0])
+        ordered.sort(key=lambda item: item[1], reverse=True)
+        result[person_id] = {
+            'w12': person_stats['w12'],
+            'tot': person_stats['tot'],
+            'pb': person_stats['pb'],
+            'kf': person_stats['kf'],
+            'klubber': [club for club, _ in ordered],
+            'medaljer': person_stats['medaljer'],
+        }
+    return {
+        'generatedAt': today.isoformat(),
+        'vindu': {'fra': fra, 'til': til},
+        'personer': result,
+    }

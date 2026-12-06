@@ -18,6 +18,7 @@ import json
 import re
 import tempfile
 import unittest
+from datetime import date
 
 from summary_artifacts import (
     DISCIPLINE_TABLE,
@@ -25,14 +26,20 @@ from summary_artifacts import (
     LADDER_KRAV,
     SKILL_CLASSES,
     attach_pct,
+    build_clubs_artifact,
+    build_persons_artifact,
     canonical,
     classify_discipline,
     comp_is_valid,
     derive_plausibility_bands,
+    empty_medals,
     group_by_comp,
     infer_current_class,
     iter_entries,
+    iter_mestere,
     load_alias_map,
+    medal_counts,
+    window_bounds,
 )
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__),
@@ -75,6 +82,36 @@ def sim_entry(season, cls, pct):
     non-ladder class like Åpen)."""
     return {'season': season, 'date': '%d-07-01' % season,
             'class': cls, 'pct': pct}
+
+
+def artifact_entry(personId, date_, season, branch, *, club='Klub A',
+                   name='Skytter', discipline='Finfelt', klass='B',
+                   position=None, score=None, compId='c1',
+                   compTitle='Stevne', klassefoerende=True):
+    """One flat entry shaped exactly like iter_entries yields it, with
+    every field the artifact builders read under the test's control."""
+    return {
+        'personId': personId,
+        'name': name,
+        'club': club,
+        'discipline': discipline,
+        'class': klass,
+        'position': position,
+        'score': score,
+        'date': date_,
+        'season': season,
+        'branch': branch,
+        'compId': compId,
+        'compTitle': compTitle,
+        'klassefoerende': klassefoerende,
+    }
+
+
+def medal_row(scope, lag, medal, personId, club, year, name='Skytter'):
+    """One row shaped exactly like iter_mestere yields it."""
+    return {'scope': scope, 'lag': lag, 'medal': medal,
+            'personId': personId, 'name': name, 'club': club,
+            'year': year}
 
 
 class ClassifyDisciplineTest(unittest.TestCase):
@@ -519,6 +556,417 @@ class InferCurrentClassTest(unittest.TestCase):
         self.assertEqual(
             infer_current_class([sim_entry(2024, 'C', 97.0)], 2025),
             {'klasse': 'A', 'sesong': 2024})
+
+
+class WindowBoundsTest(unittest.TestCase):
+    def test_rolling_twelve_months_to_the_day(self):
+        # 12 months back to the same day, both ends inclusive: an
+        # entry dated on fra or on til itself is inside the window.
+        self.assertEqual(window_bounds(date(2026, 12, 6)),
+                         ('2025-12-06', '2026-12-06'))
+        self.assertEqual(window_bounds(date(2025, 1, 31)),
+                         ('2024-01-31', '2025-01-31'))
+
+    def test_feb_29_clamps_to_feb_28(self):
+        # The month never changes, so every day maps to the same day
+        # 12 months back — except Feb 29 landing on a non-leap year,
+        # which clamps to Feb 28.
+        self.assertEqual(window_bounds(date(2024, 2, 29)),
+                         ('2023-02-28', '2024-02-29'))
+
+
+class IterMestereTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        felt = os.path.join(self.root, 'felt')
+        bane = os.path.join(self.root, 'bane')
+        os.makedirs(felt)
+        os.makedirs(bane)
+        with open(os.path.join(felt, 'mestere-2024.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2024, 'comps': [{
+                'compId': 'km-felt-2024', 'date': '2024-09-01',
+                'title': 'KM felt', 'organizer': 'NSF',
+                'region': 'r', 'distrikt': 'd',
+                'km': [{'ovelse': 'Grovfelt', 'klasse': 'M',
+                        'podium': [
+                            {'medal': 'Gull', 'personId': 'old',
+                             'name': 'Gullskytter', 'club': 'Klub A',
+                             'sum': 320},
+                            {'medal': 'Sølv', 'personId': 'p2',
+                             'name': 'Sølvskytter', 'club': 'Klub B',
+                             'sum': 310}]}],
+                'kmLag': [{'ovelse': 'Grovfelt', 'klasse': 'Lag',
+                           'podium': [{
+                               'medal': 'Bronse', 'team': 'Klub A 1',
+                               'sum': 900,
+                               'members': [
+                                   {'name': 'Lagskytter 1',
+                                    'personId': 'old',
+                                    'club': 'Klub A', 'sum': 310},
+                                   {'name': 'Lagskytter 2',
+                                    'personId': 'p3',
+                                    'club': 'Klub C', 'sum': 300}],
+                               'club': 'Klub A'}]}],
+                'nm': [{'ovelse': 'Finfelt', 'klasse': 'Åpen',
+                        'podium': [{'medal': 'Gull', 'personId': 'p2',
+                                    'name': 'Sølvskytter',
+                                    'club': 'Klub B', 'sum': 340}]}],
+            }]}, f)
+        with open(os.path.join(bane, 'mestere-2023.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2023, 'comps': [{
+                'compId': 'dm-bane-2023', 'date': '2023-11-01',
+                'title': 'DM bane', 'organizer': 'NSF',
+                'region': 'r', 'distrikt': 'd',
+                'dmLag': [{'ovelse': '25m finpistol', 'klasse': 'Lag',
+                           'podium': [{
+                               'medal': 'Sølv', 'team': 'Klub D 1',
+                               'sum': 1600,
+                               'members': [
+                                   {'name': 'Deltaker', 'personId': 'p4',
+                                    'club': 'Klub D', 'sum': 540}],
+                               'club': 'Klub D'}]}],
+            }]}, f)
+        # Decoys the walk must never touch: a results year file, an
+        # utfall sidecar and a non-JSON mestere note.
+        with open(os.path.join(felt, '2024.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2024, 'competitions': [{
+                'id': 'c-year', 'title': 'Årsmesterskap',
+                'startDate': '2024-07-01T00:00:00',
+                'applicableForClassification': True,
+                'results': [{'personId': 'year-only', 'name': 'Årskytter',
+                             'club': 'Klub Å', 'discipline': 'Finfelt',
+                             'class': 'B', 'position': 1, 'score': 90.0}],
+            }]}, f)
+        with open(os.path.join(felt, 'utfall-2024.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2024, 'competitions': []}, f)
+        with open(os.path.join(felt, 'mestere-README.txt'), 'w',
+                  encoding='utf-8') as f:
+            f.write('not json')
+        alias_path = os.path.join(self.root, 'person-aliases.json')
+        with open(alias_path, 'w', encoding='utf-8') as f:
+            json.dump({'aliases': {'old': 'new'}, 'rejected': []}, f)
+        self.alias_map = load_alias_map(alias_path)
+
+    def test_iter_mestere(self):
+        rows = list(iter_mestere(self.root, self.alias_map))
+        self.assertEqual(rows, [
+            # km individuals — one row each, personId canonicalized.
+            {'scope': 'km', 'lag': False, 'medal': 'Gull',
+             'personId': 'new', 'name': 'Gullskytter',
+             'club': 'Klub A', 'year': 2024},
+            {'scope': 'km', 'lag': False, 'medal': 'Sølv',
+             'personId': 'p2', 'name': 'Sølvskytter',
+             'club': 'Klub B', 'year': 2024},
+            # kmLag — one row per member with the member's personId
+            # and club (never the team row's own), lag=True.
+            {'scope': 'km', 'lag': True, 'medal': 'Bronse',
+             'personId': 'new', 'name': 'Lagskytter 1',
+             'club': 'Klub A', 'year': 2024},
+            {'scope': 'km', 'lag': True, 'medal': 'Bronse',
+             'personId': 'p3', 'name': 'Lagskytter 2',
+             'club': 'Klub C', 'year': 2024},
+            # nm individual.
+            {'scope': 'nm', 'lag': False, 'medal': 'Gull',
+             'personId': 'p2', 'name': 'Sølvskytter',
+             'club': 'Klub B', 'year': 2024},
+            # bane dmLag member.
+            {'scope': 'dm', 'lag': True, 'medal': 'Sølv',
+             'personId': 'p4', 'name': 'Deltaker',
+             'club': 'Klub D', 'year': 2023},
+        ])
+
+    def test_missing_branch_dir_yields_nothing(self):
+        self.assertEqual(
+            list(iter_mestere(os.path.join(self.root, 'nope'),
+                              self.alias_map)),
+            [])
+
+
+class MedalCountsTest(unittest.TestCase):
+    def test_empty_medals_is_the_pinned_shape_and_fresh(self):
+        shape = {'gull': 0, 'solv': 0, 'bronse': 0,
+                 'nm': {'i': 0, 'l': 0},
+                 'dm': {'i': 0, 'l': 0},
+                 'km': {'i': 0, 'l': 0}}
+        first = empty_medals()
+        self.assertEqual(first, shape)
+        # A fresh dict per call — mutating one never leaks into the
+        # next (the inner scope dicts are fresh too).
+        first['gull'] += 1
+        first['km']['l'] += 1
+        self.assertEqual(empty_medals(), shape)
+
+    def test_medal_counts_rows(self):
+        rows = [
+            medal_row('nm', False, 'Gull', 'p1', 'Klub A', 2025),
+            medal_row('nm', False, 'Sølv', 'p2', 'Klub A', 2025),
+            medal_row('dm', False, 'Bronse', 'p3', 'Klub B', 2024),
+            medal_row('km', True, 'Gull', 'p4', 'Klub C', 2026),
+        ]
+        self.assertEqual(medal_counts(rows), {
+            'gull': 2, 'solv': 1, 'bronse': 1,
+            'nm': {'i': 2, 'l': 0},
+            'dm': {'i': 1, 'l': 0},
+            'km': {'i': 0, 'l': 1},
+        })
+        self.assertEqual(medal_counts([]), empty_medals())
+
+    def test_kmlag_member_rows_each_count_once(self):
+        # A kmLag podium row with 3 members expands to 3 iter_mestere
+        # rows (one per member). medal_counts counts rows, so each
+        # member row adds +1 to the medal colour and +1 to km.l: each
+        # member's own artifact sees km.l 1 from their row, and a club
+        # consuming the same 3 rows sees km.l 3 (the pinned row shape
+        # carries no team identity, so no lossless per-team dedupe
+        # exists — see the build tests).
+        rows = [medal_row('km', True, 'Sølv', 'm%d' % i, 'Klub A', 2026)
+                for i in range(3)]
+        self.assertEqual(medal_counts(rows), {
+            'gull': 0, 'solv': 3, 'bronse': 0,
+            'nm': {'i': 0, 'l': 0},
+            'dm': {'i': 0, 'l': 0},
+            'km': {'i': 0, 'l': 3},
+        })
+
+
+class BuildClubsArtifactTest(unittest.TestCase):
+    def setUp(self):
+        # Window: 2025-12-06 .. 2026-12-06 (both ends inclusive).
+        self.today = date(2026, 12, 6)
+        self.entries = [
+            artifact_entry('p1', '2026-06-01', 2026, 'felt', name='Anne',
+                          position=1, score=100.0, compId='c1'),
+            artifact_entry('p1', '2024-06-01', 2024, 'bane',
+                          discipline='T96 fin', position=2, score=200.0,
+                          compId='c2'),
+            # On til itself — inside the window.
+            artifact_entry('p2', '2026-12-06', 2026, 'felt', name='Britt',
+                          discipline='Grovfelt', position=3, score=90.0,
+                          compId='c3'),
+            # On fra itself — inside the window.
+            artifact_entry('p2', '2025-12-06', 2025, 'felt',
+                          discipline='Grovfelt', position=4, score=88.0,
+                          compId='c4'),
+            artifact_entry('p2', '2025-06-01', 2025, 'bane',
+                          discipline='T96 fin', position=2, score=180.0,
+                          compId='c5'),
+            # One day before fra — outside the window.
+            artifact_entry('p3', '2025-12-05', 2025, 'felt',
+                          name='Cecilie', position=1, score=95.0,
+                          compId='c6'),
+            artifact_entry('p5', '2026-09-01', 2026, 'felt', name='Beate',
+                          position=7, score=70.0, compId='c7'),
+            artifact_entry('p1', '2026-07-01', 2026, 'bane', name='Anne',
+                          discipline='T96 fin', position=1, score=210.0,
+                          compId='c8', club='Klub B'),
+            # No club on the row — never counted for any club.
+            artifact_entry('p4', '2026-07-01', 2026, 'felt',
+                          name='Navnløs', position=1, score=99.0,
+                          compId='c9', club=''),
+        ]
+        # One 3-member kmLag sølv podium for Klub A, one km individual
+        # gull for Klub B, one nm individual bronse for a club that
+        # has no entries at all.
+        self.mestere_rows = [
+            medal_row('km', False, 'Gull', 'pm1', 'Klub B', 2024,
+                      name='Gullvinner'),
+            medal_row('km', True, 'Sølv', 'pa1', 'Klub A', 2026,
+                      name='Lagskytter 1'),
+            medal_row('km', True, 'Sølv', 'pa2', 'Klub A', 2026,
+                      name='Lagskytter 2'),
+            medal_row('km', True, 'Sølv', 'pa3', 'Klub A', 2026,
+                      name='Lagskytter 3'),
+            medal_row('nm', False, 'Bronse', 'pmed', 'Klub M', 2025,
+                      name='Medaljemester'),
+        ]
+
+    def test_build_clubs_artifact(self):
+        artifact = build_clubs_artifact(
+            self.entries, [], {}, self.mestere_rows, self.today)
+        # Top-level metadata matches today.
+        self.assertEqual(artifact['generatedAt'], '2026-12-06')
+        self.assertEqual(artifact['vindu'],
+                         {'fra': '2025-12-06', 'til': '2026-12-06'})
+        self.assertEqual(set(artifact['klubber']),
+                         {'Klub A', 'Klub B', 'Klub M'})
+        # w12 (2025-12-06..2026-12-06) vs tot: the window splits the
+        # starter/topp3 counts (Klub A w12: c1, c3, c4, c7; tot: all
+        # 7 entries; c4 and c6 sit either side of the fra boundary).
+        self.assertEqual(artifact['klubber']['Klub A'], {
+            'w12': {'aktive': 3, 'starter': 4, 'topp3': 2},
+            'tot': {'aktive': 4, 'starter': 7, 'topp3': 5},
+            'aar': {'2024': {'felt': 0, 'bane': 1},
+                    '2025': {'felt': 2, 'bane': 1},
+                    '2026': {'felt': 3, 'bane': 0}},
+            'medaljer': {'gull': 0, 'solv': 3, 'bronse': 0,
+                         'nm': {'i': 0, 'l': 0},
+                         'dm': {'i': 0, 'l': 0},
+                         'km': {'i': 0, 'l': 3}},
+            # p2 leads w12 with 2; p1 and p5 tie on 1 — alphabetical.
+            'topp3aktive': [{'navn': 'Britt', 'starter': 2},
+                            {'navn': 'Anne', 'starter': 1},
+                            {'navn': 'Beate', 'starter': 1}],
+        })
+        self.assertEqual(artifact['klubber']['Klub B'], {
+            'w12': {'aktive': 1, 'starter': 1, 'topp3': 1},
+            'tot': {'aktive': 1, 'starter': 1, 'topp3': 1},
+            'aar': {'2026': {'felt': 0, 'bane': 1}},
+            'medaljer': {'gull': 1, 'solv': 0, 'bronse': 0,
+                         'nm': {'i': 0, 'l': 0},
+                         'dm': {'i': 0, 'l': 0},
+                         'km': {'i': 1, 'l': 0}},
+            'topp3aktive': [{'navn': 'Anne', 'starter': 1}],
+        })
+        # A medal-only club still gets its card, with zeroed counts.
+        self.assertEqual(artifact['klubber']['Klub M'], {
+            'w12': {'aktive': 0, 'starter': 0, 'topp3': 0},
+            'tot': {'aktive': 0, 'starter': 0, 'topp3': 0},
+            'aar': {},
+            'medaljer': {'gull': 0, 'solv': 0, 'bronse': 1,
+                         'nm': {'i': 1, 'l': 0},
+                         'dm': {'i': 0, 'l': 0},
+                         'km': {'i': 0, 'l': 0}},
+            'topp3aktive': [],
+        })
+
+    def test_medal_rows_without_club_are_skipped(self):
+        rows = [medal_row('km', False, 'Gull', 'pm1', '', 2024),
+                medal_row('km', False, 'Gull', 'pm1', None, 2025)]
+        artifact = build_clubs_artifact([], [], {}, rows, self.today)
+        self.assertEqual(artifact['klubber'], {})
+
+
+class BuildPersonsArtifactTest(unittest.TestCase):
+    def setUp(self):
+        # Window: 2025-12-06 .. 2026-12-06; current season 2026.
+        self.today = date(2026, 12, 6)
+        # 'pa' walks Finfelt across three valid comps (px's 100-score
+        # rows set each comp best, so pa's pcts are 60 / 97.5 / 90),
+        # plus one False-flagged comp whose class-B row must never
+        # reach infer_current_class (it would reset held to B).
+        self.entries = [
+            artifact_entry('pa', '2024-07-01', 2024, 'felt', name='Per',
+                          klass='C', position=5, score=60.0,
+                          compId='kf24', club='Klub X'),
+            artifact_entry('px', '2024-07-01', 2024, 'felt', name='Xenia',
+                           klass='Åpen', position=1, score=100.0,
+                           compId='kf24', club='Klub X'),
+            artifact_entry('pa', '2025-07-01', 2025, 'felt', name='Per',
+                          klass='C', position=3, score=97.5,
+                          compId='kf25', club='Klub X'),
+            artifact_entry('px', '2025-07-01', 2025, 'felt', name='Xenia',
+                           klass='Åpen', position=1, score=100.0,
+                           compId='kf25', club='Klub X'),
+            artifact_entry('pa', '2026-07-01', 2026, 'felt', name='Per',
+                          klass='A', position=2, score=90.0,
+                          compId='kf26', club='Klub X'),
+            artifact_entry('px', '2026-07-01', 2026, 'felt', name='Xenia',
+                           klass='Åpen', position=1, score=100.0,
+                           compId='kf26', club='Klub X'),
+            # Invalid (False-flagged) Finfelt comp.
+            artifact_entry('pa', '2026-08-01', 2026, 'felt', name='Per',
+                          klass='B', position=4, score=50.0,
+                          compId='kfbad', club='Klub Z',
+                          klassefoerende=False),
+            artifact_entry('px', '2026-08-01', 2026, 'felt', name='Xenia',
+                           klass='Åpen', position=1, score=100.0,
+                           compId='kfbad', club='Klub Z',
+                           klassefoerende=False),
+            # pb disciplines (bane): finpistol max 570 shot in 2025;
+            # grovpistol ties 570 across 2024 and 2026 — the later
+            # year is the one reported.
+            artifact_entry('pa', '2024-05-01', 2024, 'bane', name='Per',
+                          discipline='25m finpistol', position=1,
+                          score=550.0, compId='pb-f1', club='Klub Y'),
+            artifact_entry('pa', '2025-05-01', 2025, 'bane', name='Per',
+                          discipline='25m finpistol', position=1,
+                          score=570.0, compId='pb-f2', club='Klub Y'),
+            artifact_entry('pa', '2026-05-01', 2026, 'bane', name='Per',
+                          discipline='25m finpistol', position=2,
+                          score=560.0, compId='pb-f3', club='Klub Y'),
+            artifact_entry('pa', '2024-06-01', 2024, 'bane', name='Per',
+                          discipline='25m grovpistol', position=1,
+                          score=570.0, compId='pb-g1', club='Klub Y'),
+            artifact_entry('pa', '2026-11-01', 2026, 'bane', name='Per',
+                          discipline='25m grovpistol', position=1,
+                          score=570.0, compId='pb-g2', club='Klub Y'),
+            # An open discipline under a second club whose last
+            # appearance ties Klub Y's — klubber tie-breaks
+            # alphabetically.
+            artifact_entry('pa', '2026-11-01', 2026, 'felt', name='Per',
+                          discipline='Magnumfelt 1', position=6,
+                          score=40.0, compId='of1', club='Klub W'),
+        ]
+        self.mestere_rows = [
+            medal_row('nm', False, 'Gull', 'pa', 'Klub X', 2025),
+            medal_row('km', True, 'Sølv', 'pa', 'Klub X', 2026),
+            # A medal-only person with no entries at all.
+            medal_row('dm', False, 'Gull', 'pm', 'Klub D', 2023,
+                      name='Bare medalje'),
+        ]
+        self.comps = group_by_comp(self.entries)
+        attach_pct(self.comps)
+        # Every Finfelt comp with the True flag is valid.
+        self.bands = {'Finfelt': {'lo': 1.0, 'hi': 10000.0}}
+
+    def test_build_persons_artifact(self):
+        artifact = build_persons_artifact(
+            self.entries, self.comps, self.bands, self.mestere_rows,
+            self.today)
+        self.assertEqual(artifact['generatedAt'], '2026-12-06')
+        self.assertEqual(artifact['vindu'],
+                         {'fra': '2025-12-06', 'til': '2026-12-06'})
+        self.assertEqual(set(artifact['personer']), {'pa', 'px', 'pm'})
+        self.assertEqual(artifact['personer']['pa'], {
+            # w12 (2025-12-06..): kf26, kfbad, pb-f3, pb-g2, of1.
+            'w12': {'starter': 5, 'seiere': 1},
+            'tot': {'starter': 10, 'seiere': 4},
+            'pb': {'25m finpistol': {'score': 570.0, 'aar': 2025},
+                   '25m grovpistol': {'score': 570.0, 'aar': 2026}},
+            # Seed C 2024, opprykk to A at the 2025 boundary (pct
+            # 97.5); 2026 in progress — and the False-flagged comp's
+            # B row never reached the simulation.
+            'kf': {'Finfelt': {'klasse': 'A', 'sesong': 2026}},
+            # Klub W and Klub Y tie on last appearance 2026-11-01 —
+            # alphabetical; then Z (2026-08-01), X (2026-07-01).
+            'klubber': ['Klub W', 'Klub Y', 'Klub Z', 'Klub X'],
+            'medaljer': {'gull': 1, 'solv': 1, 'bronse': 0,
+                         'nm': {'i': 1, 'l': 0},
+                         'dm': {'i': 0, 'l': 0},
+                         'km': {'i': 0, 'l': 1}},
+        })
+        # px only ever started Åpen in valid Finfelt comps — no
+        # ladder-class entry, so no kf rows at all.
+        self.assertEqual(artifact['personer']['px']['kf'], {})
+        # A medal-only person still appears, zeroed, with the medal.
+        self.assertEqual(artifact['personer']['pm'], {
+            'w12': {'starter': 0, 'seiere': 0},
+            'tot': {'starter': 0, 'seiere': 0},
+            'pb': {},
+            'kf': {},
+            'klubber': [],
+            'medaljer': {'gull': 1, 'solv': 0, 'bronse': 0,
+                         'nm': {'i': 0, 'l': 0},
+                         'dm': {'i': 1, 'l': 0},
+                         'km': {'i': 0, 'l': 0}},
+        })
+
+    def test_kf_current_season_comes_from_today(self):
+        # Same data, one year later: season 2026 is now completed, and
+        # its 90 pct (B krav, not A) demotes the held A one step at
+        # the 2026 boundary. current_season is today.year — the data's
+        # latest season is 2026 either way, so only today moved.
+        artifact = build_persons_artifact(
+            self.entries, self.comps, self.bands, self.mestere_rows,
+            date(2027, 6, 1))
+        self.assertEqual(artifact['personer']['pa']['kf'],
+                         {'Finfelt': {'klasse': 'B', 'sesong': 2026}})
 
 
 if __name__ == '__main__':
