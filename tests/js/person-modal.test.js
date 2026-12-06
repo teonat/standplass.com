@@ -421,6 +421,14 @@ var path = require('node:path');
     // takes focus on open.
     assert.ok(css.indexOf('@media (max-width: 540px)') !== -1,
         'styles.css has the narrow-tabs media query');
+    // F2 (gui-check-4): the narrow-tabs rule must outrank
+    // ".person-modal-shell .program-toggle { flex-shrink: 0 }"
+    // (styles.css ~1290, specificity 0,2,0) — a bare
+    // ".person-modal-tabs" selector loses the cascade, the pills
+    // never shrink, never wrap, and the × renders off-card below
+    // ~511px. The media query's rule therefore names the shell too.
+    assert.ok(css.indexOf('.person-modal-shell .person-modal-tabs') !== -1,
+        'the narrow-tabs rule outranks the toggle\'s flex-shrink: 0');
     assert.ok(css.indexOf('.person-modal-tabs .program-btn') !== -1,
         'the tab pills wrap as units at narrow widths');
     assert.ok(css.indexOf('overflow: clip') !== -1,
