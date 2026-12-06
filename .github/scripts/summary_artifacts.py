@@ -227,6 +227,17 @@ def iter_entries(data_dir, alias_map):
     {data_dir}/{felt,bane}/YYYY.json (year files only — mestere-*,
     utfall-* and birthyears.json are never walked).
 
+    Rows with a non-positive numeric score are skipped: the result
+    system submits score-0 placeholder rows for non-results (a DNS
+    or DNF that also lives in the utfall sidecars — 87% of them
+    correlate with a utfall entry for the same person+comp), and a
+    placeholder is not activity — no start, no win, no class, no PB
+    anywhere in the artifacts (the comp-level convention "best ≤ 0
+    is invalid" applied per row; the utfall/Skammekroken side and
+    the Sammendrag utfall line carry the status itself). A row with
+    no score at all passes through — the year files always carry a
+    numeric score, and None marks test fixtures' don't-care rows.
+
     Each entry: {personId (canonical), name, club, discipline, class,
     position, score, date 'YYYY-MM-DD', season int, branch
     'felt'|'bane', compId, compTitle, klassefoerende bool} — date from
@@ -251,6 +262,11 @@ def iter_entries(data_dir, alias_map):
                 klassefoerende = bool(
                     comp.get('applicableForClassification'))
                 for row in comp.get('results') or []:
+                    score = row.get('score')
+                    if score is not None and score <= 0:
+                        # Placeholder row (a DNS/DNF that also lives
+                        # in the utfall sidecars) — not a result.
+                        continue
                     yield {
                         'personId': canonical(alias_map,
                                               row.get('personId')),

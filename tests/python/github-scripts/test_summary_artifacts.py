@@ -285,6 +285,23 @@ class IterEntriesTest(unittest.TestCase):
                     'personId': 'plain', 'name': 'Kari Nordmann',
                     'club': 'Klub B', 'discipline': 'T96 fin',
                     'class': 'A', 'position': 1, 'score': 211.0}],
+            }, {
+                # The result system's placeholder row for a DNS: a
+                # real comp, a real person, position 1 (alone in the
+                # øvelse), score 0 — never a result, never activity.
+                'id': 'c-dns', 'title': 'Grovpistolstevne',
+                'startDate': '2024-09-14T00:00:00',
+                'applicableForClassification': True,
+                'results': [
+                    {'personId': 'plain', 'name': 'Kari Nordmann',
+                     'club': 'Klub B', 'discipline': '25m grovpistol',
+                     'class': 'A', 'position': 1, 'score': 0.0},
+                    {'personId': 'plain', 'name': 'Kari Nordmann',
+                     'club': 'Klub B', 'discipline': '25m grovpistol',
+                     'class': 'A', 'position': 2, 'score': 521.0},
+                    {'personId': 'old', 'name': 'Ola Nordmann',
+                     'club': 'Klub A', 'discipline': '25m grovpistol',
+                     'class': 'C', 'position': 1, 'score': -5.0}],
             }]}, f)
         # Sidecar files the walk must never touch: mestere-*,
         # utfall-* and birthyears.json carry rows/ids of their own.
@@ -313,10 +330,11 @@ class IterEntriesTest(unittest.TestCase):
 
     def test_iter_entries(self):
         entries = list(iter_entries(self.root, self.alias_map))
-        # Exactly the two year-file rows — nothing from mestere-*,
-        # utfall-* or birthyears.json.
-        self.assertEqual(len(entries), 2)
-        felt, bane = entries
+        # Exactly the three result rows — nothing from mestere-*,
+        # utfall-* or birthyears.json, and none of the placeholder
+        # rows (score 0 and score -5 are non-results, not activity).
+        self.assertEqual(len(entries), 3)
+        felt, bane, grov = entries
         self.assertEqual(felt, {
             'personId': 'new',        # canonical through the alias map
             'name': 'Ola Nordmann',
@@ -342,6 +360,18 @@ class IterEntriesTest(unittest.TestCase):
         self.assertFalse(bane['klassefoerende'])
         self.assertEqual(bane['compId'], 'c-bane')
         self.assertEqual(bane['compTitle'], 'Banestevne')
+        # The placeholder rows never surface: Kari's DNS row (score
+        # 0.0, position 1) and Ola's negative junk are skipped while
+        # her real 521.0 row in the same øvelse survives.
+        self.assertEqual(grov['personId'], 'plain')
+        self.assertEqual(grov['discipline'], '25m grovpistol')
+        self.assertEqual(grov['score'], 521.0)
+        self.assertEqual(grov['position'], 2)
+        self.assertEqual(grov['date'], '2024-09-14')
+        self.assertTrue(grov['klassefoerende'])
+        self.assertFalse(any(e['score'] is not None and e['score'] <= 0
+                             for e in entries),
+                         'no non-positive score survives the walk')
 
 
 class DedupeEntriesTest(unittest.TestCase):
