@@ -6,6 +6,7 @@ global.StandplassStevnerPage = require('../../public/js/stevner-page.js');
 // pattern as every other page test in this repo).
 global.StandplassDataTable = require('../../public/js/data-table.js');
 global.StandplassRankingBand = require('../../public/js/ranking-band.js');
+global.StandplassChart = require('../../public/js/chart.js');
 
 // ── Test data ──────────────────────────────────────────────────────────
 
@@ -62,6 +63,33 @@ assert.strictEqual(stats['Klubb A'].uniqueShooters, 3, 'personId dedup: p1 appea
 
 // Same person with multiple results in one competition counts multiple starts
 assert.strictEqual(stats['Klubb A'].totalStarts, 5, 'multiple starts per competition counted separately');
+
+// ── computeClubStats: placeholder rows are not activity ────────────────
+// The result system submits score-0 placeholder rows for DNS/DNF
+// entries; the Sammendrag artifacts drop them (owner ruling
+// 2026-12-06 — the owner's PB-of-0 find), so the drilldown's charts
+// and toplists must drop them too or the numbers disagree (owner
+// find round 2: bane 2025 skyttere 33 on Detaljert vs 30 on
+// Sammendrag — three placeholder-only shooters).
+var placeholderRows = [
+    // A DNS row: position 1 is junk (alone in the class), score 0.
+    { personId: 'pdns', name: 'Didrik', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 1, competition: 'Vårfelt', competitionId: 'c9', score: 0 },
+    { personId: 'pneg', name: 'Nils', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 2, competition: 'Vårfelt', competitionId: 'c9', score: -5 },
+    { personId: 'pok', name: 'Oda', club: 'Klubb D', discipline: 'Finfelt', class: 'A', position: 3, competition: 'Vårfelt', competitionId: 'c9', score: 87 }
+];
+var phStats = CS.computeClubStats(placeholderRows);
+assert.strictEqual(phStats['Klubb D'].uniqueShooters, 1,
+    'only the scored shooter counts as a shooter');
+assert.strictEqual(phStats['Klubb D'].totalStarts, 1,
+    'placeholder rows are not starts');
+assert.strictEqual(phStats['Klubb D'].topThree, 1,
+    'a placeholder\'s junk position never counts as a top-3');
+var onlyPlaceholder = CS.computeClubStats([
+    { personId: 'px', name: 'Per', club: 'Klubb E', discipline: 'Finfelt',
+      class: 'A', position: 1, competition: 'Vårfelt',
+      competitionId: 'c9', score: 0 }]);
+assert.strictEqual(onlyPlaceholder['Klubb E'], undefined,
+    'a placeholder-only club counts nowhere (artifact parity)');
 
 // Empty data
 var emptyStats = CS.computeClubStats([]);
@@ -275,303 +303,6 @@ assert.ok(chartSvg.indexOf('tabindex="0"') !== -1, 'chart dots are focusable (ta
 // Dots have aria-label
 assert.ok(chartSvg.indexOf('aria-label=') !== -1, 'chart dots have aria-label');
 
-// ── renderMultiSeriesChart ─────────────────────────────────────────────
-
-var multiSeries = [
-    { label: 'Felt', color: 'var(--brand-accent)', points: [
-        { year: 2021, value: 5 }, { year: 2022, value: 8 }, { year: 2023, value: 12 }
-    ]},
-    { label: 'Bane', color: 'var(--chart-blue)', points: [
-        { year: 2021, value: 3 }, { year: 2022, value: 6 }, { year: 2023, value: 9 }
-    ]}
-];
-
-var multiSvg = CS.renderMultiSeriesChart(multiSeries, { title: 'Test chart' });
-assert.ok(multiSvg.indexOf('<svg') !== -1, 'multi-series chart contains <svg>');
-assert.ok(multiSvg.indexOf('<polyline') !== -1, 'multi-series chart contains <polyline>');
-assert.strictEqual((multiSvg.match(/<polyline/g) || []).length, 2, 'two polylines (one per series)');
-assert.ok(multiSvg.indexOf('role="img"') !== -1, 'multi-series chart has role="img"');
-assert.ok(multiSvg.indexOf('Felt') !== -1, 'legend has Felt');
-assert.ok(multiSvg.indexOf('Bane') !== -1, 'legend has Bane');
-assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusable');
-
-// Plot-area inset: the first point sits half an x-step right of the y-axis
-// (W=400, PL=44, PR=12 → step 114.67 → first cx ≈ 101.3), and the last
-// point half a step from the right edge.
-(function () {
-    var circles = multiSvg.match(/<circle[^>]*cx="([0-9.]+)"/g) || [];
-    assert.ok(circles.length >= 2, 'multi-series chart has dots');
-    var firstCx = Number(/cx="([0-9.]+)"/.exec(circles[0])[1]);
-    var lastCx = Number(/cx="([0-9.]+)"/.exec(circles[circles.length - 1])[1]);
-    assert.ok(firstCx > 100, 'first dot clears the y-axis (got ' + firstCx + ')');
-    assert.ok(lastCx < 389, 'last dot clears the right edge (got ' + lastCx + ')');
-})();
-
-// Dashed series + line-swatches legend: series[].dash renders a dashed
-// polyline; legend items are line swatches, not round dots.
-(function () {
-    var dashSeries = [
-        { label: 'Gjennomsnitt', color: 'var(--chart-blue)', dash: false, points: [
-            { year: 2021, value: 5 }, { year: 2022, value: 8 }, { year: 2023, value: 12 }
-        ]},
-        { label: 'Median', color: 'var(--chart-blue)', dash: true, points: [
-            { year: 2021, value: 4 }, { year: 2022, value: 7 }, { year: 2023, value: 10 }
-        ]}
-    ];
-    var svg = CS.renderMultiSeriesChart(dashSeries, { title: 'Dash test' });
-    var polys = svg.match(/<polyline[^>]*>/g) || [];
-    assert.strictEqual(polys.length, 2, 'two polylines');
-    assert.ok(polys[0].indexOf('stroke-dasharray') === -1, 'first series is solid');
-    assert.ok(polys[1].indexOf('stroke-dasharray="4 3"') !== -1, 'dashed series carries stroke-dasharray="4 3"');
-    assert.ok(svg.indexOf('chart-legend-swatch') !== -1, 'legend uses line swatches');
-    assert.ok(svg.indexOf('chart-legend-swatch--dashed') !== -1, 'dashed legend swatch marked');
-    assert.ok(svg.indexOf('chart-legend-dot') === -1, 'no round legend dots in multi-series charts');
-    // Slimmer styling: dot radius 2.5, stroke width 1.25.
-    assert.ok(/<circle[^>]*r="2.5"/.test(svg), 'dots are r=2.5');
-    assert.ok(/stroke-width="1.25"/.test(svg), 'lines are 1.25 wide');
-})();
-
-// yClamp: y-axis bases on the data range (min-2 .. max+2), not 0..max —
-// for age-style values where a zero baseline wastes the plot.
-(function () {
-    var series = [
-        { label: 'Snitt', color: 'var(--chart-blue)', points: [
-            { year: 2021, value: 44 }, { year: 2022, value: 48 }
-        ]}
-    ];
-    var svg = CS.renderMultiSeriesChart(series, { title: 'Clamp', yClamp: true });
-    assert.ok(svg.indexOf('>42<') !== -1, 'y-axis bottom label is the clamped min (42)');
-    assert.ok(svg.indexOf('>50<') !== -1, 'y-axis top label is the clamped max (50)');
-    assert.ok(svg.indexOf('>0<') === -1, 'no zero label on a clamped axis');
-    assert.ok(svg.indexOf('NaN') === -1, 'no NaN positions');
-})();
-
-// yClamp with flat data (all values equal): degenerate range must not
-// produce NaN or divide-by-zero — the `range || 1` guard.
-(function () {
-    var series = [
-        { label: 'Flat', color: 'var(--chart-blue)', points: [
-            { year: 2021, value: 46 }, { year: 2022, value: 46 }, { year: 2023, value: 46 }
-        ]}
-    ];
-    var svg = CS.renderMultiSeriesChart(series, { title: 'Flat clamp', yClamp: true });
-    assert.ok(svg.indexOf('NaN') === -1, 'flat clamped data renders without NaN');
-    assert.ok(/<circle[^>]*cy="[0-9.]+"/.test(svg), 'flat clamped data still renders dots');
-})();
-
-// valueFormat: per-dot value labels go through the formatter.
-(function () {
-    var series = [
-        { label: 'Alder', color: 'var(--chart-blue)', points: [
-            { year: 2021, value: 47.25 }, { year: 2022, value: 48 }
-        ]}
-    ];
-    var svg = CS.renderMultiSeriesChart(series, {
-        title: 'Fmt', yClamp: true,
-        valueFormat: function (v) { return String(Math.round(v * 10) / 10); }
-    });
-    assert.ok(svg.indexOf('>47.3<') !== -1, 'value label is formatted (47.25 → 47.3)');
-})();
-
-// Label placement: the upper series labels ABOVE its dots, the lower
-// series BELOW its dots; at a same-point collision the series that is
-// mostly above (higher mean value) wins the above slot.
-(function () {
-    function parse(svg) {
-        var dots = [], labels = [];
-        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
-            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
-                       color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
-            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
-                          color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        return { dots: dots, labels: labels };
-    }
-    function labelAt(parsed, x, color) {
-        var l = parsed.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === color; })[0];
-        assert.ok(l, 'label found at x=' + x + ' for ' + color);
-        return l.y;
-    }
-    function dotAt(parsed, x, color) {
-        var d = parsed.dots.filter(function (c) { return Math.abs(c.x - x) < 0.05 && c.color === color; })[0];
-        assert.ok(d, 'dot found at x=' + x + ' for ' + color);
-        return d.y;
-    }
-
-    // Clear separation: Felt always above Bane → Felt labels above dots,
-    // Bane labels below dots.
-    var svg = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 50 }, { year: 2022, value: 52 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 42 }] }
-    ], { title: 'Label placement' });
-    var p = parse(svg);
-    p.dots.forEach(function (d) {
-        var ly = labelAt(p, d.x, d.color);
-        if (d.color === 'var(--brand-accent)') {
-            assert.ok(ly < d.y, 'upper series label sits above its dot (y ' + ly + ' vs ' + d.y + ')');
-        } else {
-            assert.ok(ly > d.y, 'lower series label sits below its dot (y ' + ly + ' vs ' + d.y + ')');
-        }
-    });
-
-    // Same-point collision in 2022 (both 50): Felt's mean (52.5) is above
-    // Bane's (47.5), so Felt takes the above slot, Bane below.
-    var svg2 = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 55 }, { year: 2022, value: 50 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 45 }, { year: 2022, value: 50 }] }
-    ], { title: 'Collision' });
-    var p2 = parse(svg2);
-    var colX = p2.dots[2].x; // 2022 position (second of four dots)
-    var feltLy = labelAt(p2, colX, 'var(--brand-accent)');
-    var baneLy = labelAt(p2, colX, 'var(--chart-blue)');
-    var colY = dotAt(p2, colX, 'var(--brand-accent)');
-    assert.ok(feltLy < colY, 'mostly-above series labels above the shared point');
-    assert.ok(baneLy > colY, 'other series labels below the shared point');
-})();
-
-// Below-dot labels stay clear of the x-axis year ticks: the plot bottom
-// is H − PB (132) and the year text sits ~12px lower, so a below-label
-// must never pass H − PB − 2 (130) — a dot near the axis would otherwise
-// put its label on top of the year text.
-(function () {
-    var svg = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 20 }, { year: 2022, value: 20 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
-    ], { title: 'Axis clamp' });
-    var belowLabels = [];
-    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
-        if (/fill="var\(--chart-blue\)"/.test(m)) {
-            belowLabels.push(Number(/ y="([0-9.]+)"/.exec(m)[1]));
-        }
-    });
-    assert.ok(belowLabels.length >= 2, 'lower series labels found');
-    var H = 160, PB = 28;
-    belowLabels.forEach(function (y) {
-        assert.ok(y <= H - PB - 2, 'below-label stays above the axis (y ' + y + ' ≤ ' + (H - PB - 2) + ')');
-    });
-})();
-
-// A below-label that the axis clamp pulls onto its own dot flips ABOVE the
-// dot instead. Real-data shape (a felt-dominant club's Unike skyttere in
-// "alle" view): felt ~40, bane ~3 on the 0-based scale puts the bane dots
-// ~8px above the axis, and a label clamped to 2px above the axis lands on
-// the dot — an 8px-font label needs ≥11px of clearance below its dot.
-(function () {
-    var svg = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 43 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
-    ], { title: 'Squash' });
-    var dots = [], labels = [];
-    (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
-        dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
-                    color: /fill="([^"]+)"/.exec(m)[1] });
-    });
-    (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
-        labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
-                     color: /fill="([^"]+)"/.exec(m)[1] });
-    });
-    dots.forEach(function (d) {
-        var l = labels.filter(function (t) { return Math.abs(t.x - d.x) < 0.05 && t.color === d.color; })[0];
-        assert.ok(l, 'label found for dot at x=' + d.x + ' (' + d.color + ')');
-        var gap = l.y - d.y;
-        assert.ok(gap <= -5 || gap >= 11,
-            'label clears its dot: ' + gap.toFixed(1) + 'px from dot center (either ≥5 above or ≥11 below)');
-    });
-    // The flip must not over-trigger: a lower series whose below-label
-    // fits (dot well off the axis) keeps it below the dot.
-    var svg2 = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 50 }, { year: 2022, value: 52 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 40 }, { year: 2022, value: 42 }] }
-    ], { title: 'Squash - fits below' });
-    (svg2.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
-        if (!/fill="var\(--chart-blue\)"/.test(m)) { return; }
-        var dx = Number(/cx="([0-9.]+)"/.exec(m)[1]), dy = Number(/cy="([0-9.]+)"/.exec(m)[1]);
-        var l2 = (svg2.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || [])
-            .filter(function (t) { return /fill="var\(--chart-blue\)"/.test(t) && Math.abs(Number(/ x="([0-9.]+)"/.exec(t)[1]) - dx) < 0.05; })[0];
-        assert.ok(l2, 'fitting label found');
-        var gap2 = Number(/ y="([0-9.]+)"/.exec(l2)[1]) - dy;
-        assert.ok(gap2 >= 11, 'a below-label that fits stays below its dot (' + gap2.toFixed(1) + 'px)');
-    });
-})();
-
-// The flipped label stacks clear of the group's above-label: a close
-// felt/bane pair near the axis (the lower dot's below-label flipped
-// above) must keep the two labels ≥10px apart — the same stack spacing
-// the below-cascade uses — and ≥6px clear of its own dot, instead of
-// crashing into either. Geometry: 2022's felt 13.75 sets the 0-based
-// scale; 2021's felt 2.125 / bane 1 puts the dots 9px apart, ~8-10px
-// above the axis, so the bane label flips.
-(function () {
-    function parse(svg) {
-        var dots = [], labels = [];
-        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
-            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
-                        color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
-            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
-                         color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        return { dots: dots, labels: labels };
-    }
-    var svg = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 2.125 }, { year: 2022, value: 13.75 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 1 }, { year: 2022, value: 1 }] }
-    ], { title: 'Close pair stack' });
-    var p = parse(svg);
-    // The 2021 group: felt label above the felt dot, bane label flipped.
-    var feltDot = p.dots.filter(function (d) { return d.color === 'var(--brand-accent)'; })
-        .sort(function (a, b) { return b.y - a.y; })[0]; // lowest felt dot = 2021
-    var x = feltDot.x;
-    var baneDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--chart-blue)'; })[0];
-    var feltLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--brand-accent)'; })[0];
-    var baneLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--chart-blue)'; })[0];
-    assert.ok(feltDot && baneDot && feltLbl && baneLbl, 'both dots and labels found at the close pair');
-    assert.ok(baneDot.y - baneLbl.y >= 5.95, 'flipped label stays ≥6px clear of its own dot');
-    assert.ok(baneLbl.y >= feltLbl.y + 9.95,
-        'flipped label stacks ≥10px below the above-label (' + baneLbl.y.toFixed(1) + ' vs ' + feltLbl.y.toFixed(1) + ')');
-})();
-
-// A near-coincident pair (dots < 8px apart) near the axis: the flipped
-// label's 10px stack and its 6px dot-clearance cannot both fit between
-// the two labels as placed — the group's above-label LIFTS to make
-// room, so both constraints hold. Real-data shape: a club whose felt
-// line runs to 24 while 2021 sat at felt 2 / bane 3 (dots ~4.6px apart
-// near the axis).
-(function () {
-    function parse(svg) {
-        var dots = [], labels = [];
-        (svg.match(/<circle[^>]*class="club-chart-dot"[^>]*>/g) || []).forEach(function (m) {
-            dots.push({ x: Number(/cx="([0-9.]+)"/.exec(m)[1]), y: Number(/cy="([0-9.]+)"/.exec(m)[1]),
-                        color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        (svg.match(/<text[^>]*text-anchor="middle"[^>]*>[0-9.]+<\/text>/g) || []).forEach(function (m) {
-            labels.push({ x: Number(/ x="([0-9.]+)"/.exec(m)[1]), y: Number(/ y="([0-9.]+)"/.exec(m)[1]),
-                         color: /fill="([^"]+)"/.exec(m)[1] });
-        });
-        return { dots: dots, labels: labels };
-    }
-    var svg = CS.renderMultiSeriesChart([
-        { label: 'Felt', color: 'var(--brand-accent)', points: [{ year: 2021, value: 2 }, { year: 2022, value: 24 }] },
-        { label: 'Bane', color: 'var(--chart-blue)', points: [{ year: 2021, value: 3 }, { year: 2022, value: 3 }] }
-    ], { title: 'Near-coincident lift' });
-    var p = parse(svg);
-    // The 2021 group: bane (3) is the upper dot, felt (2) the lower.
-    var x = p.dots.filter(function (d) { return d.color === 'var(--chart-blue)'; })
-        .sort(function (a, b) { return a.x - b.x; })[0].x; // leftmost bane dot = 2021
-    var baneDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--chart-blue)'; })[0];
-    var feltDot = p.dots.filter(function (d) { return Math.abs(d.x - x) < 0.05 && d.color === 'var(--brand-accent)'; })[0];
-    var baneLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--chart-blue)'; })[0];
-    var feltLbl = p.labels.filter(function (t) { return Math.abs(t.x - x) < 0.05 && t.color === 'var(--brand-accent)'; })[0];
-    assert.ok(baneDot && feltDot && baneLbl && feltLbl, 'both dots and labels found at the near-coincident pair');
-    assert.ok(feltDot.y - feltLbl.y >= 5.95, 'flipped label (the lower dot\'s) keeps ≥6px clear of its own dot');
-    assert.ok(feltLbl.y - baneLbl.y >= 9.95,
-        'labels stack ≥10px apart after the lift (' + feltLbl.y.toFixed(1) + ' vs ' + baneLbl.y.toFixed(1) + ')');
-    assert.ok(baneLbl.y < baneDot.y, 'the lifted above-label stays above its own dot');
-})();
-
 // destroyWires: teardown for a wire-handle map. A card absent from the
 // last render leaves its key null (nothing re-wired it), and
 // Object.keys() still returns null-valued keys — an unguarded
@@ -598,12 +329,6 @@ assert.ok(multiSvg.indexOf('tabindex="0"') !== -1, 'multi-series dots are focusa
     assert.ok(true, 'a null map is a no-op (no throw)');
 })();
 
-// Single series with < 2 points → message
-var shortSeries = [{ label: 'Felt', color: 'red', points: [{ year: 2025, value: 5 }] }];
-assert.ok(CS.renderMultiSeriesChart(shortSeries).indexOf('Ikke nok data') !== -1, 'short series → message');
-
-// Empty series → message
-assert.ok(CS.renderMultiSeriesChart([]).indexOf('Ikke nok data') !== -1, 'empty series → message');
 
 // ── effectiveClass / computeClassDistribution ─────────────────────────
 
@@ -630,7 +355,10 @@ var distRows = [
     { personId: 's2', name: 'T96', club: 'Odda PK', discipline: 'T96 fin', class: 'A', applicableForClassification: true },
     // Other club must be ignored; missing class skipped
     { personId: 'x1', name: 'X', club: 'Anna klubb', discipline: 'Finfelt', class: 'C', applicableForClassification: true },
-    { personId: 'x2', name: 'Y', club: 'Odda PK', discipline: 'Finfelt', class: '', applicableForClassification: true }
+    { personId: 'x2', name: 'Y', club: 'Odda PK', discipline: 'Finfelt', class: '', applicableForClassification: true },
+    // Placeholder rows (score-0 DNS/DNF) are not activity — the
+    // class on such a row is a registration, never a start.
+    { personId: 'd1', name: 'Didrik', club: 'Odda PK', discipline: 'Finfelt', class: 'A', applicableForClassification: true, score: 0 }
 ];
 
 var dist = CS.computeClassDistribution(distRows, 'Odda PK');
@@ -645,6 +373,7 @@ function distCell(disc, cls) {
 // shooters left) is not displayed at all.
 assert.strictEqual(distCell('Finfelt', 'A').shooters, 1, 'Finfelt A: g1 (modal)');
 assert.strictEqual(distCell('Finfelt', 'A').starts, 2, 'Finfelt A: g1 skill-class starts');
+assert.strictEqual(distCell('Finfelt', 'A').shooters, 1, 'Finfelt A: d1\'s score-0 DNS row never counts as a shooter or start');
 assert.strictEqual(distCell('Finfelt', 'B').shooters, 1, 'Finfelt B: m1 modal B (3 > 1)');
 assert.strictEqual(distCell('Finfelt', 'B').starts, 4, 'Finfelt B: m1 starts attributed to modal (3 B + 1 C)');
 assert.strictEqual(distCell('Finfelt', 'C'), null, 'Finfelt C: no modal shooters, no row');
@@ -706,6 +435,19 @@ var evilDist = CS.renderClassDistributionHtml([
 assert.ok(evilDist.indexOf('&lt;img') >= 0 && evilDist.indexOf('<img') < 0, 'discipline string is escaped');
 
 // ── computeTopThreeRanking ────────────────────────────────────────────
+
+// Placeholder rows are not placements (owner ruling 2026-12-06): a
+// DNS row's submitted "position 1" is junk — the artifacts drop it,
+// so the drilldown's top-3 lists must too.
+var dnsTopRanking = CS.computeTopThreeRanking([
+    { personId: 'q1', name: 'Quinn', club: 'K1', discipline: 'Finfelt', class: 'A', position: 1, score: 0 },
+    { personId: 'q2', name: 'Rita', club: 'K1', discipline: 'Finfelt', class: 'A', position: 2, score: 90 }
+], 'K1', null);
+assert.strictEqual(dnsTopRanking.length, 1,
+    'the DNS row\'s shooter never enters the ranking');
+assert.strictEqual(dnsTopRanking[0].personId, 'q2');
+assert.strictEqual(dnsTopRanking[0].total, 1,
+    'the real 2nd place still counts');
 
 var topRows = [
     // Alice: 2 in Finfelt A + 1 in Spesialpistol (dummy-A -> Åpen column)
@@ -988,7 +730,11 @@ var maActivity = CS.computeShooterActivity([
     { personId: 'p2', name: 'Bob', club: 'Klubb X', competitionId: 'c2' },
     { personId: 'p2', name: 'Bob', club: 'Klubb X' },
     { personId: 'p3', name: 'Eve', club: 'Annen klubb', competitionId: 'c1' },
-    { name: 'Uten id', club: 'Klubb X', competitionId: 'c1' }
+    { name: 'Uten id', club: 'Klubb X', competitionId: 'c1' },
+    // A score-0 placeholder row (DNS/DNF): not a start (owner
+    // ruling 2026-12-06 — the Sammendrag lists drop them, so the
+    // Detaljert lists must agree).
+    { personId: 'p2', name: 'Bob', club: 'Klubb X', competitionId: 'c3', score: 0 }
 ], 'Klubb X', { c1: true });
 assert.strictEqual(maActivity.length, 2, 'mest aktive data: other-club shooters and personId-less rows excluded');
 assert.deepEqual(maActivity[0], { personId: 'p1', name: 'Alice', stevner: 2, clubStevner: 1, otherStevner: 1, starts: 3, clubStarts: 2, otherStarts: 1 },
@@ -1090,6 +836,17 @@ assert.strictEqual(orgAnomaly.memberStarts, 1);
 assert.strictEqual(orgAnomaly.externalStarts, 1);
 assert.strictEqual(orgAnomaly.totalStarts, 2,
     'arrangerte data: start splits count result rows — the both-clubs anomaly is a start in each');
+
+// A score-0 placeholder row (DNS/DNF) is not a start and not a
+// deltaker (owner ruling 2026-12-06 — same rule as the artifacts).
+var orgPlaceholder = CS.organizedCompRow({ id: 'c-dns', title: 'DNS-stevnet', results: [
+    { personId: 'pd', club: 'Klubb X', score: 0 },
+    { personId: 'pr', club: 'Klubb X', score: 90 }
+] }, 'Klubb X');
+assert.strictEqual(orgPlaceholder.totalStarts, 1,
+    'arrangerte data: a placeholder row is not a start');
+assert.strictEqual(orgPlaceholder.memberParticipants, 1,
+    'arrangerte data: the placeholder\'s shooter is not a deltaker');
 
 var orgSpec = CS.organizedCompsTableSpec(orgRows, 'Klubb X');
 assert.strictEqual(orgSpec.ariaLabel, 'Arrangerte stevner for Klubb X', 'arrangerte: aria-label');
@@ -1263,6 +1020,21 @@ assert.strictEqual(CS.isLuftDiscipline(''), false);
     assert.strictEqual(series[1].count, 1, 'null birth year excluded');
     assert.strictEqual(series[2].count, 1, 'absent-from-map birth year excluded');
     assert.strictEqual(series[2].avg, 13);
+})();
+
+// Placeholder rows are not participation: a shooter whose only row
+// is a score-0 DNS never enters the age series (the artifacts drop
+// them; the chart agrees with the Sammendrag's counts).
+(function () {
+    var series = CS.computeAgeSeries(
+        [{ year: 2025, rows: [
+            { personId: 'adns', score: 0 },
+            { personId: 'aok', score: 88 }] }],
+        {}, { adns: 1990, aok: 1980 });
+    assert.strictEqual(series.length, 1);
+    assert.strictEqual(series[0].count, 1,
+        'a placeholder-only shooter is not in the age series');
+    assert.strictEqual(series[0].avg, 45);
 })();
 
 // Floors: luft-only shooters are plausible from age 9, powder from 11.
@@ -1609,6 +1381,186 @@ assert.strictEqual(CS.chartProgramLabel('bane'), 'bane');
         'initial wires are tracked for destroy; surgical re-wires are not');
     assert.ok(src.indexOf('drilldownWires[wid].destroy();') === -1 && src.indexOf('toplistWires[wid].destroy();') === -1,
         'no raw map destroy loops remain (the null-key crash shape)');
+})();
+
+// ── Source-scan pins: drilldown Sammendrag/Detaljert tabs ──────────────
+// The tab shell, the summary panel's artifact fetch and the link
+// interception are DOM wiring (manual QA territory), pinned by source
+// text (the embed.js precedent): the tab param is klubb-scoped with a
+// sammendrag default, the shell renders only in the drilldown path,
+// the summary panel mounts from a module-level cached fetch of the
+// committed artifact, and the summary link switches to Detaljert
+// instead of navigating back into the same page's default tab.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+
+    // Tab shell: Sammendrag/Detaljert buttons — the person modal's
+    // group/pressed pattern (a labeled role="group" container,
+    // aria-pressed on the buttons), no ARIA tab semantics.
+    assert.ok(src.indexOf('data-tab="sammendrag"') !== -1,
+        'tab shell: the Sammendrag button renders');
+    assert.ok(src.indexOf('data-tab="detaljert"') !== -1,
+        'tab shell: the Detaljert button renders');
+    assert.ok(/data-tab="sammendrag"[^>]*aria-pressed="/.test(src),
+        'tab shell: the tab buttons carry aria-pressed');
+    assert.ok(/club-stats-tabs" role="group" aria-label="/.test(src),
+        'tab shell: the container is a labeled group');
+    assert.ok(src.indexOf('role="tablist"') === -1 && src.indexOf('role="tab"') === -1,
+        'tab shell: no ARIA tab roles');
+    assert.ok(src.indexOf('aria-selected') === -1,
+        'tab shell: the active state is aria-pressed, not aria-selected');
+
+    // The tab param: parsed with a sammendrag default — and only read
+    // when a klubb param is present (the toplists view never reads or
+    // writes it).
+    assert.ok(src.indexOf("params.get('tab')") !== -1,
+        'tab param: parsed from the URL');
+    assert.ok(src.indexOf("'detaljert' : 'sammendrag'") !== -1,
+        'tab param: defaults to sammendrag');
+
+    // The summary panel's artifact fetch.
+    assert.ok(src.indexOf("'/data/sammendrag/klubber.json'") !== -1,
+        'summary panel: the committed club artifact is fetched');
+
+    // The muted fallback message.
+    assert.ok(src.indexOf('Sammendrag er ikke tilgjengelig ennå') !== -1,
+        'summary panel: the muted unavailable message exists');
+
+    // The summary link's interception: delegated click matching,
+    // preventDefault, then the same switch path the tab buttons use.
+    var linkIdx = src.indexOf("closest('a.club-summary-link')");
+    assert.ok(linkIdx !== -1,
+        'link interception: a.club-summary-link is matched by delegated clicks');
+    assert.ok(src.indexOf('e.preventDefault()', linkIdx) !== -1,
+        'link interception: the navigation is prevented');
+    assert.ok(src.indexOf("switchDrilldownTab('detaljert')", linkIdx) !== -1,
+        'link interception: switches to the Detaljert tab');
+
+    // The toplists view stays untouched: no tab shell there.
+    var topIdx = src.indexOf('function renderToplists');
+    var topEnd = src.indexOf('function toplistState');
+    assert.ok(topIdx !== -1 && topEnd !== -1, 'renderToplists bounds found');
+    assert.ok(src.slice(topIdx, topEnd).indexOf('club-stats-tab') === -1,
+        'toplists view: no tab shell in renderToplists');
+
+    // The page markup loads the summary builders between chart.js
+    // (the chart slot's dependency) and the page module.
+    var html = fs.readFileSync(
+        path.resolve(__dirname, '../../public/klubbstatistikk.html'), 'utf8');
+    var chartTag = html.indexOf('/js/chart.js');
+    var summaryTag = html.indexOf('/js/club-summary.js');
+    var pageTag = html.indexOf('/js/club-stats-page.js');
+    assert.ok(chartTag !== -1 && summaryTag !== -1 && pageTag !== -1,
+        'klubbstatistikk.html loads chart.js, club-summary.js and club-stats-page.js');
+    assert.ok(chartTag < summaryTag && summaryTag < pageTag,
+        'klubbstatistikk.html: club-summary.js loads after chart.js and before club-stats-page.js');
+
+    // Styles: the summary panel's classes and the tab-shell chrome.
+    var css = fs.readFileSync(
+        path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+    assert.ok(css.indexOf('.club-summary ') !== -1,
+        'styles: .club-summary rules exist');
+    assert.ok(css.indexOf('.club-summary-cards') !== -1,
+        'styles: the summary cards grid exists');
+    assert.ok(css.indexOf('.club-summary-card-label') !== -1
+        && css.indexOf('.club-summary-card-value') !== -1
+        && css.indexOf('.club-summary-card-window') !== -1,
+        'styles: card label/value/window classes exist');
+    assert.ok(css.indexOf('.club-summary-medals') !== -1,
+        'styles: the medals section exists');
+    assert.ok(css.indexOf('.club-summary-chart') !== -1,
+        'styles: the chart slot exists');
+    assert.ok(css.indexOf('.club-summary-top3') !== -1,
+        'styles: the top-3 list exists');
+    assert.ok(css.indexOf('.club-summary-link') !== -1,
+        'styles: the summary link exists');
+    assert.ok(css.indexOf('.club-stats-tabs') !== -1
+        && css.indexOf('.club-stats-tab-btn') !== -1,
+        'styles: the tab shell and its buttons exist');
+    assert.ok(css.indexOf('.club-stats-tab-panel[hidden]') !== -1,
+        'styles: the hidden-panel insurance exists');
+})();
+
+// ── Source-scan pins: the tab shell's fixed home above the filter bar ──
+// The tabs live in their own container between the title/lead block and
+// the filter bar, so switching Sammendrag ↔ Detaljert (which toggles
+// the filter bar) can never move them. renderDrilldown fills and
+// unhides the container, renderToplists (and the not-found fallback
+// through it) clears and hides it, switchDrilldownTab queries it for
+// the buttons, and the tab clicks are delegated on the tabs container —
+// one listener there, the summary-link interception stays on contentEl,
+// no double-wiring.
+(function () {
+    var fs = require('node:fs');
+    var path = require('node:path');
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/club-stats-page.js'), 'utf8');
+
+    // The tabs container exists in the page markup, ABOVE the filter
+    // block (an order pin, like the script-order pins), and starts
+    // hidden.
+    var html = fs.readFileSync(
+        path.resolve(__dirname, '../../public/klubbstatistikk.html'), 'utf8');
+    var leadIdx = html.indexOf('id="klubbstatistikk-lead"');
+    var tabsIdx = html.indexOf('id="klubbstatistikk-tabs"');
+    var filtersIdx = html.indexOf('id="klubbstatistikk-filters"');
+    assert.ok(leadIdx !== -1, 'tabs home: the lead block exists');
+    assert.ok(tabsIdx !== -1, 'tabs home: the tabs container exists');
+    assert.ok(filtersIdx !== -1, 'tabs home: the filter block exists');
+    assert.ok(leadIdx < tabsIdx && tabsIdx < filtersIdx,
+        'tabs home: the container sits between the lead block and the filters');
+    assert.ok(/<div id="klubbstatistikk-tabs" hidden><\/div>/.test(html),
+        'tabs home: the container starts hidden');
+
+    // renderDrilldown fills and unhides the container.
+    var ddIdx = src.indexOf('function renderDrilldown(');
+    var ddEnd = src.indexOf('function drilldownState');
+    assert.ok(ddIdx !== -1 && ddEnd !== -1, 'renderDrilldown bounds found');
+    var ddBody = src.slice(ddIdx, ddEnd);
+    assert.ok(ddBody.indexOf('tabsEl.innerHTML = renderDrilldownTabsHtml()') !== -1,
+        'renderDrilldown fills the tabs container');
+    assert.ok(ddBody.indexOf('tabsEl.hidden = false') !== -1,
+        'renderDrilldown unhides the tabs container');
+    assert.ok(ddBody.indexOf('contentEl.innerHTML = renderDrilldownTabsHtml()') === -1,
+        'renderDrilldown no longer renders the tabs inside contentEl');
+
+    // renderToplists clears and hides the container.
+    var topIdx = src.indexOf('function renderToplists');
+    var topEnd = src.indexOf('function toplistState');
+    assert.ok(topIdx !== -1 && topEnd !== -1, 'renderToplists bounds found');
+    var topBody = src.slice(topIdx, topEnd);
+    assert.ok(topBody.indexOf("tabsEl.innerHTML = ''") !== -1,
+        'renderToplists clears the tabs container');
+    assert.ok(topBody.indexOf('tabsEl.hidden = true') !== -1,
+        'renderToplists hides the tabs container');
+
+    // switchDrilldownTab queries the tabs container for the buttons.
+    var swIdx = src.indexOf('function switchDrilldownTab');
+    var swEnd = src.indexOf('function renderDrilldown(');
+    assert.ok(swIdx !== -1 && swEnd !== -1, 'switchDrilldownTab bounds found');
+    var swBody = src.slice(swIdx, swEnd);
+    assert.ok(swBody.indexOf("tabsEl.querySelectorAll('.club-stats-tab-btn')") !== -1,
+        'switchDrilldownTab queries the tabs container for the buttons');
+    assert.ok(swBody.indexOf('.club-stats-tab-btn[data-tab=') !== -1,
+        'switchDrilldownTab refocuses the button in the tabs container');
+
+    // The tabs element is wired once at init.
+    var initIdx = src.indexOf('function init(config)');
+    assert.ok(initIdx !== -1, 'init exists');
+    assert.ok(src.indexOf("var tabsEl = id('-tabs');", initIdx) !== -1,
+        'init resolves the tabs container element');
+
+    // Click delegation: tab buttons are matched on the tabs container,
+    // the summary-link interception stays on contentEl — exactly one
+    // closest() match for the tab buttons in the whole file (no
+    // double-wiring, no listener stacking on re-render).
+    assert.ok(src.indexOf("tabsEl.addEventListener('click'") !== -1,
+        'tab clicks are delegated on the tabs container');
+    assert.strictEqual((src.match(/closest\('\.club-stats-tab-btn'\)/g) || []).length, 1,
+        'exactly one delegated match for the tab buttons (on the tabs container)');
 })();
 
 console.log('club-stats.test.js: all tests passed');

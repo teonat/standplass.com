@@ -1044,6 +1044,10 @@ var StandplassStevnerPage = (function () {
             // derivation as the mestere/utfall bases below — absolute
             // in embeds, site-relative on standplass.com.
             aliasesOrigin: mestereOrigin.replace(/\/data$/, ''),
+            // The Sammendrag tab's persons artifact, same origin
+            // derivation (absolute in embeds, site-relative on
+            // standplass.com).
+            sammendragOrigin: mestereOrigin.replace(/\/data$/, ''),
             // Cross-branch like the mesterskap page's gren=alle (owner
             // ruling 2026-11-27): resultfile links cross branches freely
             // (a felt page opens a bane comp's file via Skammekroken, and
@@ -1055,7 +1059,7 @@ var StandplassStevnerPage = (function () {
                     return fetcher.fetchYear(base, year).then(function (yearData) {
                         return flattenRows(yearData).filter(function (r) { return r.personId === personId; })
                             .map(function (r) {
-                                return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
+                                return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType, club: r.club,
                                     competition: r.competition, competitionId: r.competitionId, position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };
                             });
                     }).catch(function () { return []; });

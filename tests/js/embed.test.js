@@ -2,11 +2,14 @@
 var assert = require('node:assert');
 var StandplassEmbed = require('../../public/embed.js');
 
-assert.deepStrictEqual(Object.keys(StandplassEmbed.VIEWS).sort(), ['bane', 'felt', 'terminliste']);
+assert.deepStrictEqual(Object.keys(StandplassEmbed.VIEWS).sort(), ['bane', 'felt', 'klubbkort', 'terminliste']);
 assert.strictEqual(StandplassEmbed.VIEWS.felt.dataBase, '/data/felt');
 assert.strictEqual(StandplassEmbed.VIEWS.bane.dataBase, '/data/bane');
 assert.strictEqual(StandplassEmbed.VIEWS.terminliste.title, 'Terminliste');
 assert.strictEqual(StandplassEmbed.VIEWS.terminliste.dataBase, undefined, 'terminliste has no static JSON, unlike felt/bane');
+assert.strictEqual(StandplassEmbed.VIEWS.klubbkort.title, 'Klubbkort');
+assert.strictEqual(StandplassEmbed.VIEWS.klubbkort.dataBase, '/data/sammendrag',
+    'klubbkort reads the committed sammendrag artifacts');
 
 var markup = StandplassEmbed.buildMarkup('felt', 'felt');
 assert.ok(markup.indexOf('<h1 class="section-title">Feltskyting</h1>') !== -1);
@@ -84,6 +87,11 @@ assert.strictEqual(StandplassEmbed.footerMarkup('felt'),
     '<a class="sp-embed-footer" href="https://standplass.com/felt" target="_blank" rel="noopener">Powered by standplass.com</a>');
 assert.strictEqual(StandplassEmbed.footerMarkup('terminliste'),
     '<a class="sp-embed-footer" href="https://standplass.com/terminliste" target="_blank" rel="noopener">Powered by standplass.com</a>');
+// klubbkort has no standalone page on standplass.com -- its footer
+// deep-links to the klubbstatistikk page instead (the club card's
+// home), the same hardcoded-canonical rationale as every footer href.
+assert.strictEqual(StandplassEmbed.footerMarkup('klubbkort'),
+    '<a class="sp-embed-footer" href="https://standplass.com/klubbstatistikk" target="_blank" rel="noopener">Powered by standplass.com</a>');
 var hostileFooter = StandplassEmbed.footerMarkup('"><script>alert(1)</script>');
 assert.strictEqual(hostileFooter,
     '<a class="sp-embed-footer" href="https://standplass.com" target="_blank" rel="noopener">Powered by standplass.com</a>',
@@ -162,5 +170,32 @@ assert.ok(criticalStyle.indexOf('var(--') === -1,
     'the critical block uses bare literals — var() would resolve host-page custom properties before the sheets load');
 assert.ok(embedSource.indexOf('shadow.innerHTML = CRITICAL_ERROR_STYLE') !== -1,
     'the unknown-view branch inlines the critical style into its shadow root');
+
+// --- klubbkort view wiring (source-scan) ------------------------------
+// The fourth view's dispatch, mirroring the terminliste special-casing:
+// buildMarkupFor routes klubbkort to StandplassKlubbkortPage.buildMarkup,
+// initFor routes it to StandplassKlubbkortPage.init.
+assert.ok(embedSource.indexOf('StandplassKlubbkortPage.buildMarkup') !== -1,
+    'buildMarkupFor dispatches klubbkort to StandplassKlubbkortPage.buildMarkup');
+assert.ok(embedSource.indexOf('StandplassKlubbkortPage.init') !== -1,
+    'initFor dispatches klubbkort to StandplassKlubbkortPage.init');
+// DEPENDENCY_PATHS gained exactly the klubbkort view's own scripts
+// (/js/chart.js was added earlier in this same branch, by the chart
+// extraction task, so only these two entries came from the klubbkort
+// task) -- klubber.json markup comes from club-summary.js, the page
+// glue from klubbkort-page.js.
+assert.ok(embedSource.indexOf("'/js/club-summary.js'") !== -1,
+    'embed.js loads club-summary.js (the klubbkort markup builders)');
+assert.ok(embedSource.indexOf("'/js/klubbkort-page.js'") !== -1,
+    'embed.js loads klubbkort-page.js (the klubbkort page glue)');
+// The rig page exists and mounts the view, following the existing
+// embed-check case pages.
+var klubbkortRig = fs.readFileSync(path.resolve(__dirname, '../..', 'embed-check', 'klubbkort.html'), 'utf8');
+assert.ok(klubbkortRig.indexOf('view="klubbkort"') !== -1,
+    'embed-check/klubbkort.html mounts a view="klubbkort" element');
+assert.ok(klubbkortRig.indexOf('klubb="Sogndal Pistolklubb"') !== -1,
+    'the rig page covers a real club from the committed artifact');
+assert.ok(klubbkortRig.indexOf('klubb="Finnes ikke"') !== -1,
+    'the rig page covers the not-found state too');
 
 console.log('embed.test.js: all assertions passed');

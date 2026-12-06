@@ -97,13 +97,29 @@ var StandplassPersonModalController = (function () {
             if (modalOpener) { modalOpener.focus(); modalOpener = null; }
         }
 
-        function showModal(title, body, headerExtras) {
+        function showModal(title, body, headerExtras, clubLine) {
             ensureModalEl();
+            // Header structure (owner QA round 2 + follow-up): the
+            // name (h2) and the club line share one title wrapper —
+            // the club renders as its own smaller muted line just
+            // below the name, because the inline "Name — Club"
+            // almost always wrapped (club names are long). The tabs
+            // and the close button ride in one right-aligned side
+            // group that never separates (at ~516px a wrapped header
+            // left the × alone at a line start, parked under the
+            // first tab). The header still wraps — title block
+            // above, the side group below — but the × is always the
+            // group's right edge, top-right in every width.
             modalEl.innerHTML = '<div class="person-modal-shell">'
                 + '<div class="comp-modal-header">'
+                + '<div class="person-modal-title-wrap">'
                 + '<h2 class="comp-modal-title" id="' + cfg.idPrefix + '-person-modal-title">' + title + '</h2>'
+                + (clubLine || '')
+                + '</div>'
+                + '<div class="person-modal-header-side">'
                 + (headerExtras || '')
                 + '<button type="button" class="comp-modal-close" id="' + cfg.idPrefix + '-person-modal-close" aria-label="Lukk">×</button>'
+                + '</div>'
                 + '</div>'
                 + '<div class="comp-modal-body">' + body + '</div>'
                 + '</div>';
@@ -172,9 +188,11 @@ var StandplassPersonModalController = (function () {
         // origin from cfg.aliasesOrigin ('' on standplass.com, the
         // embed origin in the Web Component); a failed load degrades
         // to identity, never breaking the modal. The controller's
-        // other cross-origin data (mestereBases/utfallBases) follows
-        // the same site-relative-default / origin-absolute-embed
-        // split; only the embeddable pages pass a non-default origin.
+        // other cross-origin data (mestereBases/utfallBases, and the
+        // Sammendrag tab's persons artifact via cfg.sammendragOrigin)
+        // follows the same site-relative-default / origin-absolute-
+        // embed split; only the embeddable pages pass a non-default
+        // origin.
         var aliasResolverPromise = null;
         function ensureAliasResolver() {
             if (!aliasResolverPromise) {
@@ -445,15 +463,17 @@ var StandplassPersonModalController = (function () {
                 });
             }
 
-            // The tab pair lives in the fixed header, not the scrollable
+            // The tabs live in the fixed header, not the scrollable
             // body: the open-from-row activation scrolls the chart into
             // view, which would push a body-mounted pair out of sight
-            // (owner QA). HeaderExtras slot on showModal. Meritter and
-            // Skammekroken carry the house beta tag (nav-beta-tag, the
-            // Mesterskap/Resultatfil convention) — it comes off when
-            // the tabs leave beta.
+            // (owner QA). HeaderExtras slot on showModal. Sammendrag is
+            // first, Resultater stays the default (a plain open never
+            // changes tabs). Meritter and Skammekroken carry the house
+            // beta tag (nav-beta-tag, the Mesterskap/Resultatfil
+            // convention) — it comes off when the tabs leave beta.
             function personModalTabsMarkup() {
                 return '<div class="program-toggle person-modal-tabs" role="group" aria-label="Visning">'
+                    + '<button type="button" class="program-btn person-modal-tab-btn" data-person-tab="sammendrag" aria-pressed="false">Sammendrag</button>'
                     + '<button type="button" class="program-btn person-modal-tab-btn program-btn--active" data-person-tab="resultater" aria-pressed="true">Resultater</button>'
                     + '<button type="button" class="program-btn person-modal-tab-btn" data-person-tab="meritter" aria-pressed="false">Meritter<span class="nav-beta-tag" aria-hidden="true">beta</span></button>'
                     + '<button type="button" class="program-btn person-modal-tab-btn" data-person-tab="skammekroken" aria-pressed="false">Skammekroken<span class="nav-beta-tag" aria-hidden="true">beta</span></button>'
@@ -477,13 +497,14 @@ var StandplassPersonModalController = (function () {
                     + '<div id="' + cfg.idPrefix + '-person-chart"></div>'
                     + '<div class="person-table-scroll" id="' + cfg.idPrefix + '-person-table"></div>'
                     + '</div>'
+                    + '<div class="person-modal-tab-panel" id="' + cfg.idPrefix + '-person-tab-sammendrag" hidden></div>'
                     + '<div class="person-modal-tab-panel" id="' + cfg.idPrefix + '-person-tab-meritter" hidden></div>'
                     + '<div class="person-modal-tab-panel" id="' + cfg.idPrefix + '-person-tab-skammekroken" hidden></div>';
             }
 
-            // The Resultater/Meritter/Skammekroken tabs. The buttons
-            // are fresh per open (showModal replaces the body), so
-            // they're wired per open too; the active tab lives in the
+            // The Sammendrag/Resultater/Meritter/Skammekroken tabs. The
+            // buttons are fresh per open (showModal replaces the body),
+            // so they're wired per open too; the active tab lives in the
             // DOM (button classes + panel hidden), every fresh open
             // starts on Resultater by markup default — unless the URL
             // deep-links another tab, which the open flow handles with
@@ -539,6 +560,30 @@ var StandplassPersonModalController = (function () {
                         wireBranchToggle(panel, function () { renderSkammekrokenPanel(panel); });
                     });
                 }
+                // The Sammendrag tab's panel: the persons artifact,
+                // fetched lazily on the first Sammendrag open only and
+                // cached at module level in person-modal.js (one fetch
+                // per page load, rejections cached). The entry is keyed
+                // by the canonical personId renderPersonModal already
+                // resolved through the alias resolver; a person missing
+                // from the artifact (or a failed fetch) renders the
+                // not-available message, and the other tabs stay
+                // untouched and usable.
+                function renderSammendragPanel(panel) {
+                    panel.innerHTML = '<p class="ranking-status-msg">Laster sammendrag…</p>';
+                    StandplassPersonModal.fetchPersonSummaryArtifact(
+                        cfg.sammendragOrigin || '',
+                        cfg.fetchImpl || window.fetch.bind(window)
+                    ).then(function (artifact) {
+                        if (mySeq !== personOpenSeq) { return; }
+                        var personer = artifact && artifact.personer;
+                        panel.innerHTML = StandplassPersonModal.renderSammendragBody(
+                            personer ? personer[personId] : null);
+                    }, function () {
+                        if (mySeq !== personOpenSeq) { return; }
+                        panel.innerHTML = StandplassPersonModal.renderSammendragBody(null);
+                    });
+                }
                 function switchTab(tab) {
                     personTab = tab;
                     Array.prototype.forEach.call(
@@ -549,10 +594,13 @@ var StandplassPersonModalController = (function () {
                             b.setAttribute('aria-pressed', String(active));
                         });
                     id('-person-tab-resultater').hidden = tab !== 'resultater';
+                    var sammendragPanel = id('-person-tab-sammendrag');
+                    sammendragPanel.hidden = tab !== 'sammendrag';
                     var merittPanel = id('-person-tab-meritter');
                     merittPanel.hidden = tab !== 'meritter';
                     var skamPanel = id('-person-tab-skammekroken');
                     skamPanel.hidden = tab !== 'skammekroken';
+                    if (tab === 'sammendrag') { renderSammendragPanel(sammendragPanel); }
                     if (tab === 'meritter') { renderMerittPanel(merittPanel); }
                     if (tab === 'skammekroken') { renderSkammekrokenPanel(skamPanel); }
                     syncCurrentPersonModalUrl();
@@ -726,6 +774,49 @@ var StandplassPersonModalController = (function () {
                     }
                 }
                 var resolvedName = canonicalName || fallbackName || personName;
+                // Header club (owner QA round 2 + follow-up): the
+                // club on the person's latest start — the same
+                // newest-last-appearance-first convention the
+                // persons artifact uses for klubber[0], with the
+                // canonical id's rows preferred (an old-id deep link
+                // keeps the current-era club) and alphabetical
+                // tie-breaks. Derived from the loaded year rows, so
+                // it renders with the header, before any artifact
+                // fetch — as its own smaller muted line below the
+                // name; tidligere klubber (the artifact's
+                // klubber[1:]) stay in the Sammendrag body.
+                var resolvedClub = (function () {
+                    function bestClub(filter) {
+                        var byClub = {};
+                        nameYears.forEach(function (year) {
+                            (entriesByYear[year] || []).forEach(function (e) {
+                                if (!e || !e.club
+                                    || (filter && !filter(e))) { return; }
+                                if (!byClub[e.club] || e.date > byClub[e.club]) {
+                                    byClub[e.club] = e.date;
+                                }
+                            });
+                        });
+                        var best = null;
+                        Object.keys(byClub).forEach(function (club) {
+                            if (best === null
+                                || byClub[club] > byClub[best]
+                                || (byClub[club] === byClub[best]
+                                    && club.localeCompare(best, 'no') < 0)) {
+                                best = club;
+                            }
+                        });
+                        return best;
+                    }
+                    return bestClub(function (e) {
+                               return e.personId === personId;
+                           })
+                        || bestClub(null);
+                })();
+                var titleHtml = esc(resolvedName || 'Ukjent skytter');
+                var clubLine = resolvedClub
+                    ? '<p class="comp-modal-title-club">' + esc(resolvedClub) + '</p>'
+                    : '';
                 // initialDisc applies on direct opens even when open()
                 // passed a metric-only urlFilters (an entry point's chart
                 // request); a p_disc deep link is the only override.
@@ -733,9 +824,11 @@ var StandplassPersonModalController = (function () {
                     filters.discs = StandplassPersonModal.resolveInitialFilter(initialDisc, knownValues('discipline'));
                 }
                 modalDisplayName = resolvedName || modalDisplayName;
-                showModal(esc(resolvedName || 'Ukjent skytter'), personModalBodyMarkup(), personModalTabsMarkup());
+                showModal(titleHtml, personModalBodyMarkup(),
+                          personModalTabsMarkup(), clubLine);
                 wirePersonModalFilters();
                 var switchTab = wirePersonTabs();
+                if (personTab === 'sammendrag') { switchTab('sammendrag'); }
                 if (personTab === 'meritter') { switchTab('meritter'); }
                 if (personTab === 'skammekroken') { switchTab('skammekroken'); }
                 // Ruling 4 (skammekroken design): Meritter and Skammekroken
@@ -771,7 +864,10 @@ var StandplassPersonModalController = (function () {
         // memoizes, so without this eager call the first person click
         // pays the alias round trip before anything else can start
         // (open() resolves through the same warmed promise, with the
-        // same cfg.fetchImpl/cfg.aliasesOrigin arguments).
+        // same cfg.fetchImpl/cfg.aliasesOrigin arguments). The
+        // Sammendrag tab's persons artifact deliberately stays lazy
+        // here — it is fetched on the first Sammendrag open only, per
+        // its own cfg.sammendragOrigin.
         ensureAliasResolver();
         // Meritter-tab comp links (delegated once on the persistent
         // modal element -- the buttons are re-rendered per person).

@@ -24,7 +24,8 @@ var StandplassEmbed = (function () {
     var VIEWS = {
         felt: { title: 'Feltskyting', dataBase: '/data/felt' },
         bane: { title: 'Baneskyting', dataBase: '/data/bane' },
-        terminliste: { title: 'Terminliste' }
+        terminliste: { title: 'Terminliste' },
+        klubbkort: { title: 'Klubbkort', dataBase: '/data/sammendrag' }
     };
 
     // Everything felt.html/bane.html used to hand-author between <h1> and
@@ -119,18 +120,24 @@ var StandplassEmbed = (function () {
             + '</div>'; // closes .container
     }
 
-    // Terminliste is a genuinely different page engine (different filter
-    // bar, no year/program/group toggles) -- felt/bane keep using the one
-    // buildMarkup/StandplassStevnerPage.init above unchanged; terminliste
-    // provides its own markup/init, resolved here rather than baked into
-    // the VIEWS literal (StandplassTerminlistePage doesn't exist yet at
-    // embed.js's own parse time -- it's one of ensureDependencies()'s
-    // scripts, loaded and evaluated later, in the same global scope).
+    // Terminliste and klubbkort are genuinely different page engines
+    // (a competition calendar; a one-club summary card off the
+    // sammendrag artifacts) -- felt/bane keep using the one
+    // buildMarkup/StandplassStevnerPage.init above unchanged; those
+    // two provide their own markup/init, resolved here rather than
+    // baked into the VIEWS literal (their page modules don't exist
+    // yet at embed.js's own parse time -- they're among
+    // ensureDependencies()'s scripts, loaded and evaluated later, in
+    // the same global scope).
     function buildMarkupFor(idPrefix, view, compact) {
-        return view === 'terminliste' ? StandplassTerminlistePage.buildMarkup(idPrefix, compact) : buildMarkup(idPrefix, view);
+        if (view === 'terminliste') { return StandplassTerminlistePage.buildMarkup(idPrefix, compact); }
+        if (view === 'klubbkort') { return StandplassKlubbkortPage.buildMarkup(idPrefix); }
+        return buildMarkup(idPrefix, view);
     }
     function initFor(view, config) {
-        if (view === 'terminliste') { StandplassTerminlistePage.init(config); } else { StandplassStevnerPage.init(config); }
+        if (view === 'terminliste') { StandplassTerminlistePage.init(config); }
+        else if (view === 'klubbkort') { StandplassKlubbkortPage.init(config); }
+        else { StandplassStevnerPage.init(config); }
     }
 
     // stevner-page.js's own local copy of this exact helper -- kept as
@@ -183,10 +190,15 @@ var StandplassEmbed = (function () {
     // deep-links to that view's page; anything else links to the
     // homepage, with the raw attribute value never interpolated into
     // the markup (it is host-supplied text -- see esc()'s rationale).
+    // klubbkort is the one known view without a standalone page: the
+    // club card's home is the klubbstatistikk drilldown, so that is
+    // where its footer links.
     function footerMarkup(view) {
-        var href = Object.prototype.hasOwnProperty.call(VIEWS, view)
-            ? 'https://standplass.com/' + view
-            : 'https://standplass.com';
+        var href = view === 'klubbkort'
+            ? 'https://standplass.com/klubbstatistikk'
+            : (Object.prototype.hasOwnProperty.call(VIEWS, view)
+                ? 'https://standplass.com/' + view
+                : 'https://standplass.com');
         return '<a class="sp-embed-footer" href="' + href + '" target="_blank" rel="noopener">Powered by standplass.com</a>';
     }
 
@@ -245,7 +257,9 @@ var StandplassEmbed = (function () {
         '/js/filter-widgets.js', '/js/url-state.js', '/js/mode-resolve.js',
         '/js/embed-builder.js', '/js/stevner-page.js', '/js/comp-modal.js',
         '/js/resultfile-modal.js',
-        '/js/nsf-orgs.js', '/js/klubb-discipline-groups.js', '/js/terminliste-page.js'
+        '/js/nsf-orgs.js', '/js/klubb-discipline-groups.js', '/js/terminliste-page.js',
+        '/js/chart.js',
+        '/js/club-summary.js', '/js/klubbkort-page.js'
     ];
     var dependenciesPromise = null;
     // `absolute` is set by the caller, not sniffed from location.hostname --

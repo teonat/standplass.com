@@ -384,7 +384,82 @@ var path = require('node:path');
     assert.ok(src.indexOf('personId: r.personId', at) !== -1,
         f + ': fetchEntriesForYear entries must carry personId ' +
         '(the person-modal header prefers the canonical era\'s name)');
+    // The header's "Name — Club" (owner QA round 2) needs the club
+    // on every mapped row, same source-scan reasoning as personId.
+    assert.ok(src.indexOf('club: r.club', at) !== -1,
+        f + ': fetchEntriesForYear entries must carry club ' +
+        '(the person-modal header shows the current club)');
 });
+
+// ── modal header structure (source-scan pin) ───────────────────────
+// The club renders as its own smaller muted line just below the name
+// (owner follow-up to round 2: the inline "Name — Club" almost always
+// wrapped, club names are long), and the tabs + close button ride in
+// one right-aligned side group so a wrapped header never parks the ×
+// alone at a line start. Source-scan pin: the controller builds these
+// structures verbatim.
+(function () {
+    var src = fs.readFileSync(
+        path.resolve(__dirname, '../../public/js/person-modal-controller.js'),
+        'utf8');
+    assert.ok(src.indexOf('person-modal-title-wrap') !== -1,
+        'the h2 and the club line share the title wrapper');
+    assert.ok(src.indexOf('comp-modal-title-club') !== -1,
+        'the club renders as a comp-modal-title-club element');
+    assert.ok(src.indexOf('person-modal-header-side') !== -1,
+        'tabs and close button share the header side group');
+    var css = fs.readFileSync(
+        path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+    assert.ok(css.indexOf('.comp-modal-title-club') !== -1,
+        'styles.css styles the header club line (smaller, muted)');
+    assert.ok(css.indexOf('.person-modal-title-wrap') !== -1,
+        'styles.css styles the title wrapper');
+    // F1 (gui-check-3): below ~540px the tabs+× side group is wider
+    // than the shell — the pills must wrap as units and the group
+    // must be allowed to shrink (the × keeps the group's top-right),
+    // and the shell clips instead of scrolling when the close button
+    // takes focus on open.
+    assert.ok(css.indexOf('@media (max-width: 560px)') !== -1,
+        'styles.css has the narrow-tabs media query');
+    var F2note = css.indexOf('.person-modal-shell .person-modal-tabs');
+    // F2 (gui-check-4): the narrow-tabs rule must outrank
+    // ".person-modal-shell .program-toggle { flex-shrink: 0 }"
+    // (styles.css ~1290, specificity 0,2,0) — a bare
+    // ".person-modal-tabs" selector loses the cascade, the pills
+    // never shrink, never wrap, and the × renders off-card below
+    // ~511px. The media query's rule therefore names the shell too.
+    assert.ok(F2note !== -1,
+        'the narrow-tabs rule outranks the toggle\'s flex-shrink: 0');
+    assert.ok(css.indexOf('.person-modal-tabs .program-btn') !== -1,
+        'the tab pills wrap as units at narrow widths');
+    assert.ok(css.indexOf('overflow: clip') !== -1,
+        'the person-modal shell clips, never scrolls, its overflow');
+    // The title wrapper grows from a content basis (owner find at
+    // 516×817, round 2): a zero basis let the tabs join the title's
+    // line whenever the tab group alone fit, crushing the name
+    // column to the leftover pixels (~a 20px-wide title in the
+    // 530–560px band — words overlapping the pills). With
+    // flex: 1 1 auto the header stacks whenever the title's own
+    // content cannot sit beside the tabs.
+    var titleWrap = css.match(/\.person-modal-title-wrap\s*\{[^}]*\}/);
+    assert.ok(titleWrap && /flex:\s*1 1 auto/.test(titleWrap[0]),
+        'the title wrapper grows from its content basis');
+    // The × pins to the header's top-right corner (owner finds,
+    // round 2 — twice at 516×817): absolutely positioned against
+    // the header, never in the flex flow, so no wrap and no
+    // font-metric drift can move it off the corner; the title and
+    // the tabs reserve the corner's width.
+    var closeRule = css.match(/\.person-modal \.comp-modal-close\s*\{[^}]*\}/);
+    assert.ok(closeRule && /position:\s*absolute/.test(closeRule[0]),
+        'the person-modal close button is pinned, not in flow');
+    var headerRule = css.match(
+        /\.person-modal \.comp-modal-header\s*\{[^}]*\}/);
+    assert.ok(headerRule && /position:\s*relative/.test(headerRule[0]),
+        'the header is the close button\'s containing block');
+    assert.ok(css.indexOf('.person-modal-header-side') !== -1
+        && css.indexOf('margin-right: 2.25rem') !== -1,
+        'the tabs reserve the corner\'s width');
+})();
 
 // ── select-all normalization (source-scan pin) ──────────────────────
 // makeCheckboxDropdown's select-all passes the normalized id array of
@@ -961,6 +1036,153 @@ assert.strictEqual(
           classes: [], metric: null, defaultMetric: null,
           tab: 'bogus', branch: null }).p_tab,
     null);
+
+// --- Sammendrag tab: p_tab round-trip --------------------------------------
+// The Sammendrag tab deep-links exactly like Meritter/Skammekroken:
+// p_tab parses 'sammendrag', unknown (and default) values still parse
+// as Resultater, and the sync writes the param only on the tab itself.
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=sammendrag').tab,
+    'sammendrag', 'p_tab=sammendrag parses like the meritter deep link');
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=Sammendrag').tab,
+    null, 'the tab value is matched exactly, like the existing tabs');
+assert.strictEqual(
+    StandplassPersonModal.parsePersonFilterParams('?person=42&p_tab=resultater').tab,
+    null, 'the default tab never carries a param');
+assert.strictEqual(
+    StandplassPersonModal.buildPersonFilterParams(
+        { selectedYears: [2026], activeYear: 2026, types: [], discs: [],
+          classes: [], metric: null, defaultMetric: null,
+          tab: 'sammendrag' }).p_tab,
+    'sammendrag', 'the sammendrag tab serializes to p_tab=sammendrag');
+
+// --- Sammendrag tab: renderSammendragBody ----------------------------------
+// The tab renders the persons-artifact entry through the shared summary
+// builder; a missing entry (person not in the artifact, or a failed
+// fetch) renders the honest not-available message — the other tabs
+// stay untouched and usable.
+global.StandplassClubSummary = require('../../public/js/club-summary.js');
+var summaryEntry = {
+    w12: { starter: 9, seiere: 4 }, tot: { starter: 25, seiere: 7 },
+    pb: { '25m finpistol': { score: 577, aar: 2024 } },
+    kf: { 'Finfelt': { klasse: 'A', sesong: 2026 } },
+    klubber: ['Tysnes SSK', 'Gamleklubben'],
+    utfall: { dns: 1, dnf: 0, dsq: 0 },
+    medaljer: { gull: { nm: 1, km: 0, dm: 0 },
+                solv: { nm: 0, km: 0, dm: 0 },
+                bronse: { nm: 0, km: 0, dm: 0 } }
+};
+var summaryBody = StandplassPersonModal.renderSammendragBody(summaryEntry);
+assert.ok(summaryBody.indexOf('data-person-summary') !== -1,
+    'the entry renders through StandplassClubSummary.personSummaryMarkup');
+assert.ok(summaryBody.indexOf('Finfelt: A') !== -1
+    && summaryBody.indexOf('25m finpistol: 577 (2024)') !== -1
+    && summaryBody.indexOf('Tidligere klubber: Gamleklubben') !== -1
+    && summaryBody.indexOf('DNS 1') !== -1,
+    'the artifact entry\'s own values reach the panel');
+assert.strictEqual(
+    StandplassPersonModal.renderSammendragBody(null),
+    '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig for denne skytteren ennå</p>',
+    'a missing entry renders the not-available message');
+assert.strictEqual(
+    StandplassPersonModal.renderSammendragBody(undefined),
+    '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig for denne skytteren ennå</p>',
+    'an absent entry renders the not-available message');
+
+// --- Sammendrag tab: fetchPersonSummaryArtifact ----------------------------
+// The persons artifact fetch: a module-level cached promise per origin
+// (the fetchClubSummaryArtifact pattern) — one fetch per page load,
+// rejections cached too, and the no-op catch keeps the rejected
+// promise nobody observes yet from surfacing as an unhandled
+// rejection. The URL is (origin || '') + the site-relative artifact
+// path, so site pages pass '' and the embed its absolute base.
+var summaryFetchUrls = [];
+function summaryFetchImpl(url) {
+    summaryFetchUrls.push(url);
+    if (url.indexOf('bad-origin') !== -1) { return Promise.reject(new Error('offline')); }
+    return Promise.resolve({ ok: true, json: function () { return Promise.resolve({ personer: {} }); } });
+}
+var summaryA = StandplassPersonModal.fetchPersonSummaryArtifact('', summaryFetchImpl);
+var summaryB = StandplassPersonModal.fetchPersonSummaryArtifact('', summaryFetchImpl);
+assert.strictEqual(summaryA, summaryB, 'the same origin reuses the cached promise');
+assert.strictEqual(summaryFetchUrls.length, 1,
+    'one fetch per origin per page load — repeat opens never refetch');
+assert.strictEqual(summaryFetchUrls[0], '/data/sammendrag/personer.json',
+    'the site-relative default origin fetches the site-relative artifact path');
+var summaryC = StandplassPersonModal.fetchPersonSummaryArtifact('https://standplass.com', summaryFetchImpl);
+assert.strictEqual(summaryFetchUrls[1], 'https://standplass.com/data/sammendrag/personer.json',
+    'an absolute origin prefixes the artifact path');
+var summaryBad = StandplassPersonModal.fetchPersonSummaryArtifact('https://bad-origin.example', summaryFetchImpl);
+var summaryBadAgain = StandplassPersonModal.fetchPersonSummaryArtifact('https://bad-origin.example', summaryFetchImpl);
+assert.strictEqual(summaryBad, summaryBadAgain, 'rejections cache too');
+assert.strictEqual(summaryFetchUrls.length, 3, 'the rejected fetch is not retried');
+summaryBad.catch(function () { });
+
+// ── Sammendrag tab wiring (source-scan pins) ─────────────────────────────
+// DOM wiring is verified by its source text (the embed.js precedent):
+// the tab button renders FIRST in the modal's tab row, the panel and
+// its switcher exist, the deep link switches to it, the controller
+// threads the artifact origin like aliasesOrigin (site-relative
+// default), and stevner-page.js derives it from its own origins.
+var pmSrc = fs.readFileSync(path.resolve(__dirname, '../../public/js/person-modal.js'), 'utf8');
+assert.ok(pmSrc.indexOf("'/data/sammendrag/personer.json'") !== -1,
+    'the module fetches the persons artifact at its site-relative path');
+assert.ok(pmSrc.indexOf('Sammendrag er ikke tilgjengelig for denne skytteren ennå') !== -1,
+    'the not-in-artifact message string exists');
+assert.ok(pmSrc.indexOf('.catch(function () { });') !== -1,
+    'the cached promise carries the no-op catch (unobserved rejections stay un surfacing)');
+
+var ctrlSrcSammendrag = fs.readFileSync(
+    path.resolve(__dirname, '../../public/js/person-modal-controller.js'), 'utf8');
+var tabsAt = ctrlSrcSammendrag.indexOf('function personModalTabsMarkup');
+var tabsEnd = ctrlSrcSammendrag.indexOf('function personModalBodyMarkup');
+assert.ok(tabsAt !== -1 && tabsEnd !== -1, 'the tab row markup builder exists');
+var tabsSrc = ctrlSrcSammendrag.slice(tabsAt, tabsEnd);
+assert.ok(tabsSrc.indexOf('data-person-tab="sammendrag"') !== -1
+    && tabsSrc.indexOf('data-person-tab="sammendrag"') < tabsSrc.indexOf('data-person-tab="resultater"'),
+    'Sammendrag is the first tab button in the row, before Resultater');
+assert.ok(ctrlSrcSammendrag.indexOf("'-person-tab-sammendrag'") !== -1
+    && ctrlSrcSammendrag.indexOf('-person-tab-sammendrag" hidden') !== -1,
+    'the sammendrag panel exists and starts hidden');
+assert.ok(ctrlSrcSammendrag.indexOf("sammendragPanel.hidden = tab !== 'sammendrag'") !== -1,
+    'switchTab shows the sammendrag panel only on its own tab');
+assert.ok(ctrlSrcSammendrag.indexOf("if (personTab === 'sammendrag') { switchTab('sammendrag'); }") !== -1,
+    'a p_tab=sammendrag deep link switches the tab on open');
+assert.ok(ctrlSrcSammendrag.indexOf("cfg.sammendragOrigin || ''") !== -1,
+    'the controller threads the artifact origin with the site-relative default');
+assert.ok(ctrlSrcSammendrag.indexOf('StandplassPersonModal.fetchPersonSummaryArtifact(') !== -1,
+    'the panel renders through the module\'s cached-promise fetch helper');
+
+var stevnerSrc = fs.readFileSync(path.resolve(__dirname, '../../public/js/stevner-page.js'), 'utf8');
+assert.ok(stevnerSrc.indexOf("sammendragOrigin: mestereOrigin.replace(/\\/data$/, '')") !== -1,
+    'stevner-page passes the artifact origin, derived like aliasesOrigin');
+
+// The Sammendrag panel's styles (review finding: the tab must not ship
+// unstyled) — the club-summary card grammar on the modal's column,
+// covering every class personSummaryMarkup emits.
+var sammendragCss = fs.readFileSync(path.resolve(__dirname, '../../public/styles.css'), 'utf8');
+['.person-summary ',
+ '.person-summary-cards',
+ '.person-summary-card ',
+ '.person-summary-card-label',
+ '.person-summary-card-value',
+ '.person-summary-card-window',
+ '.person-summary-card-sub',
+ '.person-summary-medals',
+ '.person-summary-medal-boxes',
+ '.person-summary-medal-box--gull',
+ '.person-summary-medal-box-value',
+ '.person-summary-section',
+ '.person-summary-section-title',
+ '.person-summary-levels-list',
+ '.person-summary-level ',
+ '.person-summary-utfall',
+ '.person-summary-club ',
+ '.person-summary-footnote'].forEach(function (sel) {
+    assert.ok(sammendragCss.indexOf(sel) !== -1,
+        'styles.css styles the Sammendrag panel (' + sel.trim() + ')');
+});
 
 // --- controller wiring: the alias resolver warms at create ----------------
 // ensureAliasResolver memoizes the alias-file fetch lazily, so the

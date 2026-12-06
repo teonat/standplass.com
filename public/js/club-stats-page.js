@@ -51,6 +51,22 @@ var StandplassClubStats = (function () {
         return luftOnly;
     }
 
+    // A placeholder row is the result system's entry for a DNS/DNF
+    // (87% correlate with a utfall sidecar entry for the same
+    // person+comp): a non-positive score with junk siblings (the
+    // "position 1" of a shooter who never fired). Not activity —
+    // no start, no shooter, no placement, no attendance — anywhere
+    // the Sammendrag artifacts count (owner ruling 2026-12-06, the
+    // PB-of-0 find). A null score passes through: the year files
+    // always carry a numeric score, and tests use null as
+    // don't-care. Applied to every aggregate (charts, toplists,
+    // top-3 lists, age series) so the drilldown agrees with the
+    // Sammendrag's numbers; the row tables still show the submitted
+    // rows as-is.
+    function isPlaceholderResultRow(row) {
+        return row && row.score != null && row.score <= 0;
+    }
+
     // rowsByYear: [{ year, rows }] — rows in scope (national or one
     // club). Per year: unique personIds, age = year − birthYear, null or
     // absent birth year excluded, ages below the shooter's floor
@@ -84,6 +100,7 @@ var StandplassClubStats = (function () {
             (ye.rows || []).forEach(function (r) {
                 var pid = r.personId;
                 if (!pid || seen[pid]) { return; }
+                if (isPlaceholderResultRow(r)) { return; }
                 seen[pid] = true;
                 var by = birthyearFor(pid);
                 if (by == null) { return; } // not collected or API has none
@@ -204,6 +221,7 @@ var StandplassClubStats = (function () {
     function computeClubStats(rows, compOrganizerById) {
         var clubs = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             var name = r.club || 'Ukjent';
             if (!clubs[name]) {
                 clubs[name] = {
@@ -372,6 +390,7 @@ var StandplassClubStats = (function () {
         var cells = {};               // disc -> class -> { shooters: {pid: true}, starts: n }
         var shooterClassStarts = {};  // disc -> pid -> class -> startCount
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (!r.club || StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (!r.discipline || !r.class) { return; }
             var cls = effectiveClass(r);
@@ -444,6 +463,7 @@ var StandplassClubStats = (function () {
         var target = StandplassStevnerPage.normalizeClub(clubName);
         var shooters = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (!r.personId) { return; }
             var s = shooters[r.personId];
@@ -489,6 +509,7 @@ var StandplassClubStats = (function () {
         var members = {}, external = {}, all = {};
         var memberStarts = 0, externalStarts = 0, totalStarts = 0;
         (comp.results || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             totalStarts++;
             var isMember = StandplassStevnerPage.normalizeClub(r.club) === target;
             if (isMember) { memberStarts++; } else { externalStarts++; }
@@ -738,6 +759,7 @@ var StandplassClubStats = (function () {
         var target = StandplassStevnerPage.normalizeClub(clubName);
         var shooters = {};
         (rows || []).forEach(function (r) {
+            if (isPlaceholderResultRow(r)) { return; }
             if (!r.club || StandplassStevnerPage.normalizeClub(r.club) !== target) { return; }
             if (r.position == null) { return; }
             var pos = Number(r.position);
@@ -1021,223 +1043,6 @@ var StandplassClubStats = (function () {
         return svg;
     }
 
-    // Multi-series line chart: one SVG with multiple lines (e.g. felt vs bane).
-    // series: [{ label, color, points: [{ year, value }] }]
-    // title: chart title for aria-label
-    // yLabel: label for the Y axis (e.g. "Skyttere" or "Starter")
-    // Returns a <p> message if fewer than 2 data points across all series.
-    function renderMultiSeriesChart(series, opts) {
-        opts = opts || {};
-        var title = opts.title || 'Aktivitet';
-
-        // Collect all years and all values across series
-        var yearSet = {};
-        var maxVal = 0;
-        var minVal = Infinity;
-        series.forEach(function (s) {
-            (s.points || []).forEach(function (p) {
-                if (p.year != null) { yearSet[p.year] = true; }
-                if (p.value != null) {
-                    if (p.value > maxVal) { maxVal = p.value; }
-                    if (p.value < minVal) { minVal = p.value; }
-                }
-            });
-        });
-        var years = Object.keys(yearSet).map(Number).sort(function (a, b) { return a - b; });
-
-        if (years.length < 2) {
-            return '<p class="ranking-status-msg">Ikke nok data for graf.</p>';
-        }
-
-        var W = 400, H = 160, PL = 44, PR = 12, PT = 22, PB = 28;
-        // yClamp: base the axis on the data range (min-2 .. max+2) instead
-        // of 0..max — for age-style values where a zero baseline wastes the
-        // plot. Flat data (maxVal == minVal) must not divide by zero.
-        var yMin = 0;
-        var range = maxVal || 1;
-        if (opts.yClamp) {
-            yMin = Math.floor((minVal === Infinity ? 0 : minVal) - 2);
-            range = (Math.ceil(maxVal + 2) - yMin) || 1;
-        }
-
-        function xPos(i) {
-            if (years.length === 1) { return (PL + (W - PR)) / 2; }
-            // Half-step inset: first/last points sit half an x-step inside
-            // the plot area so labels above them clear the axis lines.
-            var step = (W - PL - PR) / years.length;
-            return PL + step * (i + 0.5);
-        }
-        function yPos(v) { return PT + (1 - (v - yMin) / range) * (H - PT - PB); }
-
-        // Build all dots across all series, grouped by year for collision detection
-        var allDots = [];
-        series.forEach(function (s, si) {
-            var valid = (s.points || []).filter(function (p) { return p.value != null; });
-            valid.forEach(function (p) {
-                var yi = years.indexOf(p.year);
-                if (yi < 0) { return; }
-                allDots.push({
-                    x: xPos(yi), y: yPos(p.value), yi: yi,
-                    value: p.value, year: p.year,
-                    color: s.color, label: s.label, seriesIdx: si
-                });
-            });
-        });
-
-        // Build polylines and dots per series
-        var lines = series.map(function (s) {
-            var valid = (s.points || []).filter(function (p) { return p.value != null; });
-            var indexed = valid.map(function (p) {
-                var yi = years.indexOf(p.year);
-                return { yi: yi, value: p.value };
-            }).filter(function (p) { return p.yi >= 0; });
-            if (indexed.length < 2) { return ''; }
-
-            var polyPts = indexed.map(function (p) {
-                return xPos(p.yi).toFixed(1) + ',' + yPos(p.value).toFixed(1);
-            }).join(' ');
-            var dots = indexed.map(function (p) {
-                var x = xPos(p.yi).toFixed(1);
-                var y = yPos(p.value).toFixed(1);
-                return '<circle class="club-chart-dot" tabindex="0"'
-                    + ' aria-label="' + esc(String(years[p.yi]) + ': ' + p.value + ' ' + s.label) + '"'
-                    + ' cx="' + x + '" cy="' + y + '" r="2.5" fill="' + s.color + '"/>';
-            }).join('');
-            return '<polyline points="' + esc(polyPts) + '" fill="none" stroke="' + s.color + '" stroke-width="1.25" stroke-linejoin="round"'
-                + (s.dash ? ' stroke-dasharray="4 3"' : '') + '/>'
-                + dots;
-        }).join('');
-
-        // Value labels: the upper series labels ABOVE its dots, the lower
-        // series BELOW its dots — close pairs split instead of stacking.
-        // At a same-point collision the series that is mostly above
-        // (higher mean value) wins the above slot.
-        var fmtVal = opts.valueFormat || function (v) { return String(v); };
-        var seriesMean = series.map(function (s) {
-            var vals = (s.points || []).filter(function (p) { return p.value != null; });
-            if (!vals.length) { return -Infinity; }
-            return vals.reduce(function (a, p) { return a + p.value; }, 0) / vals.length;
-        });
-        var byYear = {};
-        allDots.forEach(function (d) {
-            if (!byYear[d.yi]) { byYear[d.yi] = []; }
-            byYear[d.yi].push(d);
-        });
-
-        var labels = '';
-        Object.keys(byYear).forEach(function (yi) {
-            var group = byYear[yi].slice().sort(function (a, b) {
-                if (Math.abs(a.y - b.y) > 3) { return a.y - b.y; }
-                return (seriesMean[b.seriesIdx] || 0) - (seriesMean[a.seriesIdx] || 0);
-            });
-            var lastBelowY = Infinity;
-            // Baseline of the lowest label placed ABOVE its dot in this
-            // group — the stack anchor a flipped label must clear.
-            var lastAboveLabelY = -Infinity;
-            // Placements collect first (d + label y + above flag), the
-            // group's text emits after — a later flip may need to LIFT
-            // labels already placed above (below).
-            var placed = [];
-            group.forEach(function (d, i) {
-                var labelY;
-                var above = false;
-                if (i === 0) {
-                    labelY = d.y - 8;
-                    above = true;
-                } else {
-                    labelY = d.y + 13;
-                    if (lastBelowY !== Infinity && labelY < lastBelowY + 10) { labelY = lastBelowY + 10; }
-                    // A dot near the axis would put its below-label on
-                    // the year ticks (~12px below the plot
-                    // bottom) — never lower than 2px above the axis.
-                    labelY = Math.min(labelY, H - PB - 2);
-                    // …but a dot at that clamp line leaves the clamped
-                    // label on the dot itself (an 8px-font label needs
-                    // ~11px of clearance below its dot). When below
-                    // can't fit, the label flips above its dot —
-                    // stacked at least 10px under any above-label the
-                    // group already placed (the below-cascade's
-                    // spacing) yet never closer than 6px to its own
-                    // dot.
-                    if (labelY - d.y < 11) {
-                        labelY = Math.max(d.y - 8, lastAboveLabelY + 10);
-                        if (labelY > d.y - 6) {
-                            // Near-coincident pair: the 10px stack and
-                            // the 6px dot-clearance cannot BOTH fit —
-                            // lift the group's above-labels instead of
-                            // printing this label on top of the last
-                            // one. The lift is bounded (the dots are
-                            // <8px apart, so <8px up), a lifted label
-                            // stays above its own dot, and the flipped
-                            // one keeps its clearance: both labels end
-                            // stacked ≥10px apart with room to spare
-                            // above a cluster that hugs the axis.
-                            var lift = labelY - (d.y - 6);
-                            placed.forEach(function (p) {
-                                if (p.above) { p.y = Math.max(p.y - lift, PT); }
-                            });
-                            lastAboveLabelY = -Infinity;
-                            placed.forEach(function (p) {
-                                if (p.above) { lastAboveLabelY = Math.max(lastAboveLabelY, p.y); }
-                            });
-                            labelY = d.y - 6;
-                        }
-                        above = true;
-                    }
-                }
-                if (above) {
-                    lastAboveLabelY = Math.max(lastAboveLabelY, labelY);
-                } else {
-                    lastBelowY = labelY;
-                }
-                placed.push({ d: d, y: labelY, above: above });
-            });
-            placed.forEach(function (p) {
-                labels += '<text x="' + p.d.x.toFixed(1) + '" y="' + p.y.toFixed(1)
-                    + '" text-anchor="middle" font-size="8" font-weight="400" fill="' + p.d.color + '">'
-                    + esc(fmtVal(p.d.value)) + '</text>';
-            });
-        });
-
-        // Y-axis labels
-        var yTop = opts.yClamp ? String(Math.round(yMin + range)) : String(Math.round(maxVal));
-        var yMid = opts.yClamp ? String(Math.round(yMin + range / 2)) : String(Math.round(maxVal / 2));
-        var yBot = opts.yClamp ? String(Math.round(yMin)) : '0';
-        var yLabels =
-              '<text x="' + (PL - 6) + '" y="' + (PT + 4) + '" text-anchor="end" font-size="9" fill="var(--text-muted)">' + esc(yTop) + '</text>'
-            + '<text x="' + (PL - 6) + '" y="' + (((PT + (H - PB)) / 2) + 3).toFixed(1) + '" text-anchor="end" font-size="9" fill="var(--text-muted)">' + esc(yMid) + '</text>'
-            + '<text x="' + (PL - 6) + '" y="' + (H - PB) + '" text-anchor="end" font-size="9" fill="var(--text-muted)">' + esc(yBot) + '</text>';
-
-        // X-axis labels (years)
-        var xTicks = years.map(function (yr, i) {
-            if (years.length > 6 && i % 2 !== 0) { return ''; }
-            var px = xPos(i).toFixed(1);
-            return '<text x="' + px + '" y="' + (H - PB + 12) + '" text-anchor="middle" font-size="8" fill="var(--text-muted)">' + esc(String(yr)) + '</text>';
-        }).join('');
-
-        // Legend
-        var legend = '<div class="chart-legend">'
-            + series.map(function (s) {
-                return '<span class="chart-legend-item"><span class="chart-legend-swatch'
-                    + (s.dash ? ' chart-legend-swatch--dashed' : '') + '" style="background:' + s.color + ';color:' + s.color + '"></span>' + esc(s.label) + '</span>';
-            }).join('')
-            + '</div>';
-
-        var svg = '<div class="club-chart-wrap">'
-            + '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + esc(title) + '" style="display:block;overflow:visible;">'
-            + '<line x1="' + PL + '" y1="' + PT + '" x2="' + PL + '" y2="' + (H - PB) + '" stroke="var(--border)" stroke-width="1"/>'
-            + '<line x1="' + PL + '" y1="' + (H - PB) + '" x2="' + (W - PR) + '" y2="' + (H - PB) + '" stroke="var(--border)" stroke-width="1"/>'
-            + lines
-            + labels
-            + yLabels
-            + xTicks
-            + '</svg>'
-            + legend
-            + '</div>';
-
-        return svg;
-    }
-
     // ── Mestere load-failure scope (the gold card's empty branch) ──────
     // failedKeys: the rejected year:branch pairs (an array of keys or an
     // object keyed by them — loadMestereIndexes records an object).
@@ -1254,6 +1059,27 @@ var StandplassClubStats = (function () {
             if (!failed[year + ':' + branch]) { all = false; }
         });
         return all;
+    }
+
+    // ── Club summary artifact (the drilldown's Sammendrag tab) ───────
+    // Module-level cached fetch of /data/sammendrag/klubber.json: one
+    // fetch per page load, shared across every drilldown re-render
+    // (year/program changes, club switches — each mounts the panel
+    // again from this same promise). Rejections cache too — the muted
+    // fallback message is the panel's honest state until the next
+    // page load. The no-op catch keeps a rejection nobody observes
+    // yet (fetch settles before any panel mounts) from surfacing as
+    // an unhandled rejection; mounters attach their own handlers.
+    var clubSummaryArtifactPromise = null;
+    function fetchClubSummaryArtifact(fetchImpl) {
+        if (!clubSummaryArtifactPromise) {
+            clubSummaryArtifactPromise = fetchImpl('/data/sammendrag/klubber.json').then(function (res) {
+                if (!res.ok) { throw new Error('Failed to fetch club summary artifact: ' + res.status); }
+                return res.json();
+            });
+            clubSummaryArtifactPromise.catch(function () { });
+        }
+        return clubSummaryArtifactPromise;
     }
 
     // ── init / DOM wiring ──────────────────────────────────────────────
@@ -1275,6 +1101,11 @@ var StandplassClubStats = (function () {
         var activeProgram = (programParam === 'felt' || programParam === 'bane') ? programParam : 'alle';
         var yearParam = parseInt(params.get('year'), 10);
         var activeMetric = normalizeClubChartMetric(params.get('metric'));
+        // The drilldown's Sammendrag/Detaljert tab (URL param `tab`).
+        // Read only when a klubb param is present — the toplists view
+        // never reads or writes it — and defaulted to sammendrag:
+        // anything but an explicit detaljert reads as the default.
+        var activeTab = (klubbParam && params.get('tab') === 'detaljert') ? 'detaljert' : 'sammendrag';
         // The drilldown's data-derived club name (set by renderDrilldown);
         // the metric-toggle handler re-renders the chart section with it.
         var resolvedClub = null;
@@ -1478,6 +1309,14 @@ var StandplassClubStats = (function () {
         var statusEl = id('-status');
         var titleEl = id('-title');
         var leadEl = id('-lead');
+        // The drilldown's tab shell lives here — a fixed home between
+        // the title/lead block and the filter bar, so switching tabs
+        // (which toggles the filter bar) never moves it. renderDrilldown
+        // fills/unhides it; renderToplists (and the not-found fallback
+        // through it) clears/hides it. The element itself is never
+        // replaced, so the delegated tab-click listener on it survives
+        // every re-render.
+        var tabsEl = id('-tabs');
 
         // ── Modals ─────────────────────────────────────────────────────
         // Competition detail: the shared dialog host (same one stevner
@@ -1510,7 +1349,7 @@ var StandplassClubStats = (function () {
                     var rows = [];
                     rowSets.forEach(function (set) { rows = rows.concat(set); });
                     return rows.filter(function (r) { return r.personId === personId; }).map(function (r) {
-                        return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType,
+                        return { personId: r.personId, date: r.date, discipline: r.discipline, class: r.class, competitionType: r.competitionType, club: r.club,
                             competition: r.competition, position: r.position, score: r.score, rankingScore: r.rankingScore, name: r.name };
                     });
                 });
@@ -1803,16 +1642,16 @@ var StandplassClubStats = (function () {
             var chart;
             if (activeMetric === 'avgAge' || activeMetric === 'medianAge') {
                 var ageSeries = activeMetric === 'avgAge' ? ageChartSeries(null).avg : ageChartSeries(null).median;
-                chart = renderMultiSeriesChart(visibleSeries(ageSeries),
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries(ageSeries),
                     { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', ' + chartProgramLabel(activeProgram), yClamp: true, valueFormat: formatAgeValue })
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
-                chart = renderMultiSeriesChart(visibleSeries([
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries([
                     { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
                     { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
                     { title: 'Totalt antall starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
-                chart = renderMultiSeriesChart(visibleSeries([
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries([
                     { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
                     { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
                     { title: 'Totalt antall skyttere per år: ' + chartProgramLabel(activeProgram) });
@@ -1845,16 +1684,16 @@ var StandplassClubStats = (function () {
             var chart;
             if (activeMetric === 'avgAge' || activeMetric === 'medianAge') {
                 var ageSeries = activeMetric === 'avgAge' ? ageChartSeries(resolved).avg : ageChartSeries(resolved).median;
-                chart = renderMultiSeriesChart(visibleSeries(ageSeries),
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries(ageSeries),
                     { title: 'Alder per år: ' + (activeMetric === 'avgAge' ? 'gjennomsnitt' : 'median') + ', ' + chartProgramLabel(activeProgram), yClamp: true, valueFormat: formatAgeValue })
                     + '<p class="club-stats-note">Skyttere uten kjent fødselsår er ikke med i beregningen.</p>';
             } else if (activeMetric === 'starts') {
-                chart = renderMultiSeriesChart(visibleSeries([
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries([
                     { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltStarts },
                     { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneStarts }]),
                     { title: 'Starter per år: ' + chartProgramLabel(activeProgram) });
             } else {
-                chart = renderMultiSeriesChart(visibleSeries([
+                chart = StandplassChart.renderMultiSeriesChart(visibleSeries([
                     { label: 'Felt', branch: 'felt', color: 'var(--brand-accent)', points: feltShooters },
                     { label: 'Bane', branch: 'bane', color: 'var(--chart-blue)', points: baneShooters }]),
                     { title: 'Unike skyttere per år: ' + chartProgramLabel(activeProgram) });
@@ -1897,6 +1736,14 @@ var StandplassClubStats = (function () {
             leadEl.innerHTML = 'Topplister og statistikk for skytteklubber. '
                 + 'Data fra skyting.no – kun pistol og revolver (feltskyting og baneskyting).';
             id('-club-search-group').style.display = '';
+            // The drilldown's Sammendrag tab hides the filter bar
+            // (Detaljert-only controls); every path back to the
+            // toplists — the not-found fallback — must restore it.
+            filtersEl.style.display = '';
+            // Leaving the drilldown also empties and hides the tab
+            // shell's fixed home (the same not-found-fallback rule).
+            tabsEl.innerHTML = '';
+            tabsEl.hidden = true;
 
             var stats = getStatsForYear(activeYear, activeProgram);
             var prevYear = activeYear - 1;
@@ -1977,19 +1824,25 @@ var StandplassClubStats = (function () {
                 ? '<p class="club-stats-note">' + activeYear + ': foreløpig, oppdateres jevnlig.</p>'
                 : '';
 
-            // Summary cards: true national totals for the selected year/program
+            // Summary cards: true national totals for the selected
+            // year/program. Placeholder rows (score-0 DNS/DNF) are
+            // not activity — skipped so the cards agree with the
+            // artifacts' semantics.
             var allRows = getRowsForYear(activeYear, activeProgram);
             var nationalShooters = {};
             var nationalComps = {};
             var nationalClubs = {};
+            var nationalStarts = 0;
             allRows.forEach(function (r) {
+                if (isPlaceholderResultRow(r)) { return; }
+                nationalStarts++;
                 if (r.personId) { nationalShooters[r.personId] = true; }
                 if (r.competitionId) { nationalComps[r.competitionId] = true; }
                 if (r.club) { nationalClubs[r.club] = true; }
             });
             var summaryHtml = '<div class="club-stats-summary">'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalShooters).length + '</span><span class="club-stats-summary-label">Unike skyttere</span></div>'
-                + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + allRows.length + '</span><span class="club-stats-summary-label">Starter</span></div>'
+                + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + nationalStarts + '</span><span class="club-stats-summary-label">Starter</span></div>'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalComps).length + '</span><span class="club-stats-summary-label">Stevner</span></div>'
                 + '<div class="club-stats-summary-card"><span class="club-stats-summary-value">' + Object.keys(nationalClubs).length + '</span><span class="club-stats-summary-label">Aktive klubber</span></div>'
                 + '</div>';
@@ -2106,6 +1959,76 @@ var StandplassClubStats = (function () {
 
         // ── Drilldown rendering ────────────────────────────────────────
 
+        // The drilldown's tab shell — the person modal's exact
+        // pattern (personModalTabsMarkup): a labeled role="group" of
+        // program-toggle pills, the active state carried by
+        // aria-pressed plus the active class, panels toggled via
+        // hidden, focus moves to the newly selected tab on switch.
+        function renderDrilldownTabsHtml() {
+            return '<div class="program-toggle club-stats-tabs" role="group" aria-label="Visning">'
+                + '<button type="button" class="program-btn club-stats-tab-btn'
+                + (activeTab === 'sammendrag' ? ' program-btn--active' : '')
+                + '" data-tab="sammendrag" aria-pressed="' + (activeTab === 'sammendrag') + '">Sammendrag</button>'
+                + '<button type="button" class="program-btn club-stats-tab-btn'
+                + (activeTab === 'detaljert' ? ' program-btn--active' : '')
+                + '" data-tab="detaljert" aria-pressed="' + (activeTab === 'detaljert') + '">Detaljert</button>'
+                + '</div>';
+        }
+
+        // The Sammendrag panel's muted fallback — a failed fetch or an
+        // absent artifact key. The tab still works; Detaljert is
+        // unaffected.
+        function clubSummaryUnavailableHtml() {
+            return '<p class="ranking-status-msg">Sammendrag er ikke tilgjengelig ennå</p>';
+        }
+
+        // Sammendrag panel mount: fetchClubSummaryArtifact is the
+        // module-level cached fetch (one fetch per page load), the
+        // club resolves by EXACT artifact key (this resolved,
+        // data-derived name — the artifact keys are the data's own
+        // club strings), and the panel mounts the summary markup
+        // as-is: its chart renders inline via StandplassChart, so
+        // mounting the markup is all this does. A re-render while the
+        // fetch is in flight leaves this captured panelEl detached —
+        // writing into detached DOM is a no-op, and the fresh render
+        // mounts its own copy from the same cached promise.
+        function mountClubSummaryPanel(panelEl, clubName) {
+            panelEl.innerHTML = '<p class="ranking-status-msg">Laster klubbkort…</p>';
+            fetchClubSummaryArtifact(window.fetch.bind(window)).then(function (artifact) {
+                var entry = artifact && artifact.klubber ? artifact.klubber[clubName] : null;
+                panelEl.innerHTML = entry
+                    ? StandplassClubSummary.clubSummaryMarkup(clubName, entry)
+                    : clubSummaryUnavailableHtml();
+            }).catch(function () {
+                panelEl.innerHTML = clubSummaryUnavailableHtml();
+            });
+        }
+
+        // Tab switching — the person modal's switchTab pattern: button
+        // classes + aria-pressed, panels via hidden, plus the URL
+        // sync through the page's param machinery (non-default only:
+        // tab=detaljert; back to sammendrag deletes the param). Focus
+        // moves to the newly selected tab (the summary-link
+        // interception path needs it — its own panel hides under the
+        // switch), and Detaljert's controls follow the tab. The buttons
+        // live in tabsEl (the fixed home above the filter bar); the
+        // panels stay in contentEl.
+        function switchDrilldownTab(tab) {
+            activeTab = tab === 'detaljert' ? 'detaljert' : 'sammendrag';
+            setUrlParam('tab', activeTab === 'detaljert' ? 'detaljert' : null);
+            Array.prototype.forEach.call(tabsEl.querySelectorAll('.club-stats-tab-btn'), function (b) {
+                var selected = b.getAttribute('data-tab') === activeTab;
+                b.classList.toggle('program-btn--active', selected);
+                b.setAttribute('aria-pressed', String(selected));
+            });
+            Array.prototype.forEach.call(contentEl.querySelectorAll('[data-club-tab-panel]'), function (p) {
+                p.hidden = p.getAttribute('data-club-tab-panel') !== activeTab;
+            });
+            filtersEl.style.display = activeTab === 'detaljert' ? '' : 'none';
+            var focusBtn = tabsEl.querySelector('.club-stats-tab-btn[data-tab="' + activeTab + '"]');
+            if (focusBtn) { focusBtn.focus(); }
+        }
+
         function renderDrilldown(clubName) {
             // Resolve against data-derived club list
             var resolved = null;
@@ -2122,6 +2045,9 @@ var StandplassClubStats = (function () {
                 klubbParam = null;
                 var qs = new URLSearchParams(urlState.getSearch());
                 qs.delete('klubb');
+                // The tab param is drilldown-scoped — it must not
+                // linger on the toplists URL the fallback writes.
+                qs.delete('tab');
                 urlState.setSearch('?' + qs.toString());
                 statusEl.textContent = 'Fant ikke klubb «' + clubName + '». Viser toplister i stedet.';
                 renderToplists();
@@ -2132,6 +2058,10 @@ var StandplassClubStats = (function () {
             titleEl.textContent = resolved;
             leadEl.innerHTML = '<a href="/klubbstatistikk" class="club-stats-back">← Tilbake til topplister</a>';
             id('-club-search-group').style.display = 'none';
+            // The year/program/rows controls filter Detaljert's
+            // content only — on the Sammendrag tab they hide (the
+            // switch path re-shows them; a re-render keeps the tab).
+            filtersEl.style.display = activeTab === 'detaljert' ? '' : 'none';
 
             var stats = getStatsForYear(activeYear, activeProgram);
             var clubStat = stats[resolved];
@@ -2170,9 +2100,11 @@ var StandplassClubStats = (function () {
             var rows = getRowsForYear(activeYear, activeProgram);
             var topShooters = computeShooterActivity(rows, resolved, clubCompIds);
 
-            // Øvelsesfordeling — track starts AND unique shooters per discipline
+            // Øvelsesfordeling — track starts AND unique shooters per
+            // discipline (placeholder rows are not activity).
             var discData = {};
             rows.forEach(function (r) {
+                if (isPlaceholderResultRow(r)) { return; }
                 if (StandplassStevnerPage.normalizeClub(r.club) !== StandplassStevnerPage.normalizeClub(resolved)) { return; }
                 if (!r.discipline) { return; }
                 if (!discData[r.discipline]) { discData[r.discipline] = { starts: 0, shooters: {} }; }
@@ -2248,7 +2180,26 @@ var StandplassClubStats = (function () {
             // absent from THIS view (an empty card renders no table and
             // leaves its key unwired) can't crash the next switch.
             destroyWires(drilldownWires);
-            contentEl.innerHTML = summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote;
+            // The tab shell lives in its own container above the
+            // filter bar (its fixed home — filled and unhidden here),
+            // so switching tabs never moves it. Detaljert carries the
+            // existing content unmodified (the year selector and every
+            // existing control live inside it), Sammendrag is the
+            // klubbkort summary. hidden is set per activeTab so a
+            // re-render keeps the user's tab.
+            tabsEl.innerHTML = renderDrilldownTabsHtml();
+            tabsEl.hidden = false;
+            contentEl.innerHTML = '<div class="club-stats-tab-panel" data-club-tab-panel="sammendrag"'
+                + (activeTab === 'sammendrag' ? '' : ' hidden') + '></div>'
+                + '<div class="club-stats-tab-panel" data-club-tab-panel="detaljert"'
+                + (activeTab === 'detaljert' ? '' : ' hidden') + '>'
+                + summaryHtml + chartHtml + topShootersHtml + discHtml + classHtml + bestHtml + orgHtml + yearNote
+                + '</div>';
+            // The Sammendrag panel mounts from the module-level cached
+            // artifact fetch — one fetch per page load, shared across
+            // re-renders — resolving the club by the exact artifact
+            // key: this resolved, data-derived name.
+            mountClubSummaryPanel(contentEl.querySelector('[data-club-tab-panel="sammendrag"]'), resolved);
             wireTop3();
             wireDrilldownTables();
             wireChartTable();
@@ -2437,6 +2388,31 @@ var StandplassClubStats = (function () {
             if (refocus) { refocus.focus(); }
         });
 
+        // Drilldown tabs + the summary panel's link: the tab buttons
+        // live in tabsEl (their fixed home above the filter bar), the
+        // summary link inside contentEl — one delegated listener on
+        // each container, registered once here (the metric-toggle /
+        // top3-mode pattern — re-renders only replace innerHTML, so
+        // per-render bindings would be lost and listener adds would
+        // stack). The summary's "Se hele klubbstatistikken" link points
+        // back at this same page's default tab — a loop — so a click
+        // on it inside the Sammendrag panel switches to Detaljert
+        // instead of navigating (preventDefault + the same tab-switch
+        // path + tab param sync).
+        tabsEl.addEventListener('click', function (e) {
+            if (!e.target.closest) { return; }
+            var tabBtn = e.target.closest('.club-stats-tab-btn');
+            if (tabBtn) { switchDrilldownTab(tabBtn.getAttribute('data-tab')); }
+        });
+        contentEl.addEventListener('click', function (e) {
+            if (!e.target.closest) { return; }
+            var summaryLink = e.target.closest('a.club-summary-link');
+            if (summaryLink && summaryLink.closest('[data-club-tab-panel="sammendrag"]')) {
+                e.preventDefault();
+                switchDrilldownTab('detaljert');
+            }
+        });
+
         function top3Handlers() {
             return {
                 onSortChange: function (sort) {
@@ -2618,7 +2594,6 @@ var StandplassClubStats = (function () {
         renderMetricToggleHtml: renderMetricToggleHtml,
         createAgeSeriesCache: createAgeSeriesCache,
         renderLineChart: renderLineChart,
-        renderMultiSeriesChart: renderMultiSeriesChart,
         buildTableCard: buildTableCard,
         init: init
     };
