@@ -68,16 +68,19 @@ var StandplassKlubbkortPage = (function () {
     // The view's markup. Same shape as terminliste-page.js's
     // buildMarkup (container, section chrome, the view's own mount
     // divs), parameterized by idPrefix so two instances on one host
-    // page never collide on element ids. The -embed-builder div is
-    // required by mountDirect's unconditional builder wiring in
-    // embed.js (the terminliste contract) — without it, that call
-    // throws on a direct-mounted page.
+    // page never collide on element ids. The header is an EMPTY h1 +
+    // lead pair — init fills them after resolving the club (the embed
+    // says WHICH club it is, not "Klubbkort"); while the artifact
+    // loads the summary div's "Laster klubbort…" line shows and the
+    // header stays empty. The -embed-builder div is required by
+    // mountDirect's unconditional builder wiring in embed.js (the
+    // terminliste contract) — without it, that call throws on a
+    // direct-mounted page.
     function buildMarkup(idPrefix) {
         return '<div class="container">'
-            + '<p class="section-label">Resultater</p>'
-            + '<h1 class="section-title">Klubbkort</h1>'
-            + '<p class="section-lead">Sammendrag for én klubb, hentet fra skyting.no.</p>'
-            + '<div id="' + idPrefix + '-summary"><p class="ranking-status-msg">Laster klubbkort…</p></div>'
+            + '<h1 class="section-title" id="' + idPrefix + '-title"></h1>'
+            + '<p class="section-lead" id="' + idPrefix + '-lead"></p>'
+            + '<div id="' + idPrefix + '-summary"><p class="ranking-status-msg">Laster klubbort…</p></div>'
             + '<div id="' + idPrefix + '-embed-builder"></div>'
             + '</div>';
     }
@@ -91,6 +94,8 @@ var StandplassKlubbkortPage = (function () {
         var root = config.root || document;
         var id = function (suffix) { return root.getElementById(config.idPrefix + suffix); };
         var summaryEl = id('-summary');
+        var titleEl = id('-title');
+        var leadEl = id('-lead');
         var params = new URLSearchParams(config.urlState.getSearch());
         var klubbParam = params.get('klubb');
 
@@ -98,8 +103,20 @@ var StandplassKlubbkortPage = (function () {
             var klubber = artifact && artifact.klubber ? artifact.klubber : {};
             var resolved = resolveClub(klubber, klubbParam);
             if (!resolved) {
+                // Not found: the header carries the message, the lead
+                // clears, and the body keeps the card's not-found
+                // state.
+                if (titleEl) { titleEl.textContent = 'Fant ikke klubben'; }
+                if (leadEl) { leadEl.textContent = ''; }
                 summaryEl.innerHTML = StandplassClubSummary.notFoundMarkup();
                 return;
+            }
+            // Found: the header names the club (textContent — the
+            // name lands escaped by construction), the lead states the
+            // source.
+            if (titleEl) { titleEl.textContent = resolved.name; }
+            if (leadEl) {
+                leadEl.textContent = 'Sammendrag for ' + resolved.name + '. Data er hentet fra skyting.no.';
             }
             summaryEl.innerHTML = StandplassClubSummary.clubSummaryMarkup(resolved.name, resolved.entry);
             // Patch the summary link: clubSummaryMarkup bakes a
