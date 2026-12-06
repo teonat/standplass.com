@@ -20,11 +20,21 @@ Everything the summary generator builds starts from two ideas:
   person resolved to their canonical id via
   public/data/person-aliases.json (merged skyting.no accounts keep
   their old id on historical rows).
+
+- Comp validity + entry percentages: group_by_comp() folds the flat
+  entries into one dict per (compId, discipline) carrying the comp's
+  best score; derive_plausibility_bands() computes, per ladder
+  øvelse, a plausibility interval from True-flagged comps' bests
+  (lo = 5th percentile by nearest rank, hi = 1.5 × median);
+  comp_is_valid() keeps klassefoerende comps with a positive, plausible
+  best (bands apply to ladder øvelser only); attach_pct() writes each
+  row's percentage of the comp best.
 """
 
 import json
 import os
 import re
+import statistics
 
 SKILL_CLASSES = ('A', 'B', 'C', 'D')
 
@@ -155,3 +165,108 @@ def iter_entries(data_dir, alias_map):
                         'compTitle': comp_title,
                         'klassefoerende': klassefoerende,
                     }
+
+
+def _nearest_rank(sorted_values, pct):
+    """Nearest-rank percentile of ascending-sorted values: the value
+    at 1-based rank ceil(pct/100 × n) — the smallest value at or below
+    which at least pct% of the data lies."""
+    rank = -(-pct * len(sorted_values) // 100)
+    return sorted_values[rank - 1]
+
+
+def group_by_comp(entries):
+    """Fold flat entries (iter_entries output) into one dict per
+    (compId, discipline), in first-appearance order.
+
+    Each comp: {compId, discipline, season, branch, klassefoerende,
+    rows, best} — rows holds the entry dicts (by reference), best is
+    the maximum non-null score among them, None when every score is
+    null. Accepts any iterable of entries (single pass)."""
+    comps = []
+    by_key = {}
+    for entry in entries:
+        key = (entry['compId'], entry['discipline'])
+        comp = by_key.get(key)
+        if comp is None:
+            comp = {
+                'compId': entry['compId'],
+                'discipline': entry['discipline'],
+                'season': entry['season'],
+                'branch': entry['branch'],
+                'klassefoerende': entry['klassefoerende'],
+                'rows': [],
+                'best': None,
+            }
+            by_key[key] = comp
+            comps.append(comp)
+        comp['rows'].append(entry)
+        score = entry['score']
+        if score is not None and (comp['best'] is None
+                                   or score > comp['best']):
+            comp['best'] = score
+    return comps
+
+
+def derive_plausibility_bands(comps):
+    """Per ladder øvelse, a plausibility interval from the bests of
+    True-flagged comps: {discipline: {'lo': 5th percentile (nearest
+    rank), 'hi': 1.5 × median}}.
+
+    Non-ladder disciplines never get bands, False-flagged comps and
+    comps without a best never contribute, and a ladder discipline
+    left with no values gets no band."""
+    bests = {}
+    for comp in comps:
+        if not comp['klassefoerende']:
+            continue
+        discipline = comp['discipline']
+        if discipline not in LADDER_DISCIPLINES:
+            continue
+        if comp['best'] is None:
+            continue
+        bests.setdefault(discipline, []).append(comp['best'])
+    bands = {}
+    for discipline, values in bests.items():
+        ordered = sorted(values)
+        bands[discipline] = {
+            'lo': _nearest_rank(ordered, 5),
+            'hi': 1.5 * statistics.median(ordered),
+        }
+    return bands
+
+
+def comp_is_valid(comp, bands):
+    """True when comp is usable for the summary: klassefoerende, a
+    positive best, and — for ladder øvelser — a best within the
+    discipline's closed [lo, hi] band (a ladder øvelse with no band
+    cannot be validated). Bands apply to ladder øvelser only; non-ladder
+    comps are valid on flag and best alone. Comps whose best is None
+    or ≤ 0 get no pcts and are invalid."""
+    if not comp['klassefoerende']:
+        return False
+    best = comp['best']
+    if best is None or best <= 0:
+        return False
+    discipline = comp['discipline']
+    if discipline not in LADDER_DISCIPLINES:
+        return True
+    band = bands.get(discipline)
+    if band is None:
+        return False
+    return band['lo'] <= best <= band['hi']
+
+
+def attach_pct(comps):
+    """Set row['pct'] = 100 * score / best (float, unrounded) on every
+    scored row of every comp with best > 0. Comps whose best is None
+    or ≤ 0 get no pcts (and are invalid — see comp_is_valid); rows
+    with a null score get no pct either."""
+    for comp in comps:
+        best = comp['best']
+        if best is None or best <= 0:
+            continue
+        for row in comp['rows']:
+            score = row['score']
+            if score is not None:
+                row['pct'] = 100 * score / best
