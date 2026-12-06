@@ -1391,9 +1391,16 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
 }
 
 /* The title wrapper holds the name (h2) and the club line so they
-   stack inside one flex item; it takes the header's free space. */
+   stack inside one flex item; it takes the header's free space.
+   Owner find (round 2, 516×817): the basis must be the wrapper's
+   content, not zero — a zero basis let the tabs join the title's
+   line whenever the tab group alone fit, growing the title into
+   whatever pixels were left (a ~20px-wide name column, words
+   overlapping the pills, in the ~530–560px band). From a content
+   basis the header stacks whenever the title cannot sit beside the
+   tabs at its own width. */
 .person-modal-title-wrap {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
 }
 
@@ -1416,22 +1423,27 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     flex-shrink: 0;
 }
 
-/* Narrow widths (gui-check-3, F1): below ~540px the side group's
-   one-line width (four pills + the ×, ~422px) exceeds the shell's
-   content (~343px at 375px) — flex-shrink: 0 pushed it off the
-   card's right edge, unreachable. The group may now shrink inside
-   the header, the pills wrap as units (content basis — flex: 1's
-   zero basis never breaks a line; two per row at 375px, sharing
-   each row's width), and the × keeps the group's top-right beside
-   the wrapped block — never alone, never scrolled away (the shell
-   clips). The row gap leaves room for the corner beta tags, which
-   ride on the pills' top border. Above the breakpoint nothing
-   shrinks and the rendering is unchanged. */
-@media (max-width: 540px) {
+/* Narrow widths (gui-check-3 F1, gui-check-4 F2, owner find at
+   516×817): the side group's one-line width (~422px on the sandbox's
+   headless Chromium, a few percent wider on platform fonts) exceeds
+   the shell's content below ~527px — and pill widths are font-metric
+   dependent, so the layout must not sit on a knife's edge. Below
+   560px the pills slim down (smaller padding, font, gap) so one row
+   fits with real margin at 516 on every renderer — the round-2
+   look: tabs in one row, the × at its right edge. When even slimmed
+   pills cannot fit (roughly below ~470px) the group shrinks inside
+   the header and the pills wrap as units (content basis — flex: 1's
+   zero basis never breaks a line; two per row at 375px), the ×
+   keeping the group's top-right beside the wrapped block. The row
+   gap leaves room for the corner beta tags, which ride on the
+   pills' top border. Above the breakpoint nothing shrinks and the
+   rendering is unchanged. */
+@media (max-width: 560px) {
     .person-modal-header-side {
         flex-shrink: 1;
         min-width: 0;
         max-width: 100%;
+        gap: 0.5rem;
     }
     /* The selector names the shell on purpose (gui-check-4, F2):
        ".person-modal-shell .program-toggle" above still sets
@@ -1448,6 +1460,8 @@ tr[data-status="2"] .comp-detail-btn, tr[data-status="3"] .comp-detail-btn { bor
     .person-modal-tabs .program-btn {
         flex: 1 1 auto;
         white-space: nowrap;
+        padding: 0.4rem 0.6rem;
+        font-size: 0.8125rem;
     }
 }
 

@@ -419,20 +419,31 @@ var path = require('node:path');
     // must be allowed to shrink (the × keeps the group's top-right),
     // and the shell clips instead of scrolling when the close button
     // takes focus on open.
-    assert.ok(css.indexOf('@media (max-width: 540px)') !== -1,
+    assert.ok(css.indexOf('@media (max-width: 560px)') !== -1,
         'styles.css has the narrow-tabs media query');
+    var F2note = css.indexOf('.person-modal-shell .person-modal-tabs');
     // F2 (gui-check-4): the narrow-tabs rule must outrank
     // ".person-modal-shell .program-toggle { flex-shrink: 0 }"
     // (styles.css ~1290, specificity 0,2,0) — a bare
     // ".person-modal-tabs" selector loses the cascade, the pills
     // never shrink, never wrap, and the × renders off-card below
     // ~511px. The media query's rule therefore names the shell too.
-    assert.ok(css.indexOf('.person-modal-shell .person-modal-tabs') !== -1,
+    assert.ok(F2note !== -1,
         'the narrow-tabs rule outranks the toggle\'s flex-shrink: 0');
     assert.ok(css.indexOf('.person-modal-tabs .program-btn') !== -1,
         'the tab pills wrap as units at narrow widths');
     assert.ok(css.indexOf('overflow: clip') !== -1,
         'the person-modal shell clips, never scrolls, its overflow');
+    // The title wrapper grows from a content basis (owner find at
+    // 516×817, round 2): a zero basis let the tabs join the title's
+    // line whenever the tab group alone fit, crushing the name
+    // column to the leftover pixels (~a 20px-wide title in the
+    // 530–560px band — words overlapping the pills). With
+    // flex: 1 1 auto the header stacks whenever the title's own
+    // content cannot sit beside the tabs.
+    var titleWrap = css.match(/\.person-modal-title-wrap\s*\{[^}]*\}/);
+    assert.ok(titleWrap && /flex:\s*1 1 auto/.test(titleWrap[0]),
+        'the title wrapper grows from its content basis');
 })();
 
 // ── select-all normalization (source-scan pin) ──────────────────────
