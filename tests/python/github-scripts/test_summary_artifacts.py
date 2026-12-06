@@ -13,7 +13,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__),
                                 '..', '..', '..',
                                 '.github', 'scripts'))
 
+import contextlib
 import glob
+import io
 import json
 import re
 import tempfile
@@ -38,6 +40,7 @@ from summary_artifacts import (
     iter_entries,
     iter_mestere,
     load_alias_map,
+    main,
     medal_counts,
     window_bounds,
 )
@@ -1165,6 +1168,112 @@ class BuildPersonsArtifactTest(unittest.TestCase):
             date(2027, 6, 1))
         self.assertEqual(artifact['personer']['pa']['kf'],
                          {'Finfelt': {'klasse': 'B', 'sesong': 2026}})
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self):
+        # A tiny data dir shaped like the real one: felt/bane year
+        # files, mestere sidecars, person-aliases.json.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.out_dir = os.path.join(self.root, 'out')
+        felt = os.path.join(self.root, 'felt')
+        bane = os.path.join(self.root, 'bane')
+        os.makedirs(felt)
+        os.makedirs(bane)
+        # One ladder row (the aliased 'old' id) plus one
+        # unknown-discipline row ('' classifies as None — the warning
+        # list must name it).
+        with open(os.path.join(felt, '2026.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2026, 'competitions': [{
+                'id': 'c-felt', 'title': 'Feltstevne',
+                'startDate': '2026-07-01T10:00:00',
+                'applicableForClassification': True,
+                'results': [
+                    {'personId': 'old', 'name': 'Ola Nordmann',
+                     'club': 'Klub A', 'discipline': 'Finfelt',
+                     'class': 'B', 'position': 3, 'score': 92.0},
+                    {'personId': 'p2', 'name': 'Kari Nordmann',
+                     'club': 'Klub B', 'discipline': '',
+                     'class': 'A', 'position': 1, 'score': 10.0},
+                ],
+            }]}, f)
+        # Non-ASCII names prove ensure_ascii=False round-trips raw.
+        with open(os.path.join(bane, '2025.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'season': 2025, 'competitions': [{
+                'id': 'c-bane', 'title': 'Banestevne',
+                'startDate': '2025-08-02T00:00:00',
+                'applicableForClassification': False,
+                'results': [{
+                    'personId': 'p2', 'name': 'Åse Nordmann',
+                    'club': 'Klub Æ', 'discipline': 'T96 fin',
+                    'class': 'A', 'position': 1, 'score': 211.0}],
+            }]}, f)
+        with open(os.path.join(felt, 'mestere-2026.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'year': 2026, 'comps': [{
+                'compId': 'km-felt-2026', 'date': '2026-09-01',
+                'title': 'KM felt', 'organizer': 'NSF',
+                'region': 'r', 'distrikt': 'd',
+                'km': [{'ovelse': 'Grovfelt', 'klasse': 'M',
+                        'podium': [{'medal': 'Gull', 'personId': 'old',
+                                    'name': 'Gullskytter',
+                                    'club': 'Klub A', 'sum': 320}]}],
+            }]}, f)
+        with open(os.path.join(self.root, 'person-aliases.json'), 'w',
+                  encoding='utf-8') as f:
+            json.dump({'aliases': {'old': 'new'}, 'rejected': []}, f)
+
+    def test_main_writes_artifacts(self):
+        with contextlib.redirect_stdout(io.StringIO()) as report:
+            # Explicit --out-dir, then the default (<data-dir>/
+            # sammendrag) — both must land the two files.
+            main(['--data-dir', self.root, '--out-dir', self.out_dir])
+            main(['--data-dir', self.root])
+        artifacts = {}
+        for name, map_key in (('klubber.json', 'klubber'),
+                              ('personer.json', 'personer')):
+            for path in (os.path.join(self.out_dir, name),
+                         os.path.join(self.root, 'sammendrag', name)):
+                self.assertTrue(os.path.isfile(path), path)
+            with open(os.path.join(self.out_dir, name),
+                      encoding='utf-8') as f:
+                raw = f.read()
+            artifact = json.loads(raw)
+            artifacts[name] = artifact
+            # Metadata keys: generatedAt (UTC today inside main()),
+            # vindu as window_bounds of that same date.
+            self.assertRegex(artifact['generatedAt'],
+                             r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            fra, til = window_bounds(
+                date.fromisoformat(artifact['generatedAt']))
+            self.assertEqual(artifact['vindu'],
+                             {'fra': fra, 'til': til})
+            # Canonical serialization: compact separators, raw UTF-8,
+            # keys sorted — re-serializing the parsed artifact must
+            # reproduce the file byte for byte.
+            self.assertEqual(
+                json.dumps(artifact, sort_keys=True,
+                           separators=(',', ':'), ensure_ascii=False),
+                raw)
+            self.assertEqual(set(artifact),
+                             {'generatedAt', 'vindu', map_key})
+        # The pipeline ran over the fixture: clubs from every row, the
+        # alias map resolving 'old' to 'new' end to end.
+        self.assertEqual(set(artifacts['klubber.json']['klubber']),
+                         {'Klub A', 'Klub B', 'Klub Æ'})
+        self.assertEqual(set(artifacts['personer.json']['personer']),
+                         {'new', 'p2'})
+        # The size report and the unknown-discipline warning list.
+        out = report.getvalue()
+        self.assertIn('klubber.json', out)
+        self.assertIn('personer.json', out)
+        self.assertIn('bytes', out)
+        self.assertIn('unknown discipline names', out)
+        self.assertIn("{'': 1}", out)
 
 
 if __name__ == '__main__':

@@ -54,13 +54,24 @@ Everything the summary generator builds starts from two ideas:
   levels dedupe medals by it: one count per podium per club and per
   person, so a championship listed in both branch files counts once
   everywhere while tied individual medals still count per shooter.
+
+- Generator CLI: main() runs the whole pipeline over a data dir and
+  writes both artifacts to the out dir (default
+  <data-dir>/sammendrag) as compact JSON — separators (',', ':'),
+  ensure_ascii=False, keys sorted — then prints a size report (raw
+  byte size of each file, club and person counts) and the warning
+  list of unknown discipline names (names seen in the data that
+  classify as None), and exits non-zero when a file breaks its
+  sanity bound (klubber.json < 1 MB, personer.json < 8 MB raw).
 """
 
+import argparse
 import datetime
 import json
 import os
 import re
 import statistics
+import sys
 
 SKILL_CLASSES = ('A', 'B', 'C', 'D')
 
@@ -774,3 +785,77 @@ def build_persons_artifact(entries, comps, bands, mestere_rows, today):
         'vindu': {'fra': fra, 'til': til},
         'personer': result,
     }
+
+
+def main(argv=None):
+    """CLI entry point: run the full pipeline over a data dir and
+    write the two summary artifacts.
+
+    --data-dir (default public/data) is the felt/bane tree to read;
+    --out-dir (default <data-dir>/sammendrag) is where klubber.json
+    and personer.json land, serialized compact with keys sorted.
+    today is UTC — matching the JS side's getUTCFullYear() season
+    rule and the workflow's UTC schedule. Prints a size report (raw
+    byte size of each file, club and person counts) plus the warning
+    list of unknown discipline names (names seen in the data that
+    classify as None), and exits non-zero when a file is outside its
+    sanity bound (klubber.json < 1 MB, personer.json < 8 MB raw)."""
+    parser = argparse.ArgumentParser(
+        description='Generate the club-card summary artifacts '
+                    '(klubbkort): klubber.json and personer.json.')
+    parser.add_argument('--data-dir', default='public/data')
+    parser.add_argument('--out-dir', default='')
+    args = parser.parse_args(argv)
+    out_dir = args.out_dir or os.path.join(args.data_dir, 'sammendrag')
+
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    alias_map = load_alias_map(
+        os.path.join(args.data_dir, 'person-aliases.json'))
+    entries = list(iter_entries(args.data_dir, alias_map))
+    comps = group_by_comp(entries)
+    bands = derive_plausibility_bands(comps)
+    attach_pct(comps)
+    mestere_rows = list(iter_mestere(args.data_dir, alias_map))
+    unknown = {}
+    for entry in entries:
+        if classify_discipline(entry['discipline']) is None:
+            unknown[entry['discipline']] = (
+                unknown.get(entry['discipline'], 0) + 1)
+
+    clubs = build_clubs_artifact(entries, comps, bands, mestere_rows,
+                                 today)
+    persons = build_persons_artifact(entries, comps, bands,
+                                      mestere_rows, today)
+
+    os.makedirs(out_dir, exist_ok=True)
+    sizes = {}
+    for name, artifact in (('klubber.json', clubs),
+                           ('personer.json', persons)):
+        path = os.path.join(out_dir, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(artifact, separators=(',', ':'),
+                               ensure_ascii=False, sort_keys=True))
+        sizes[name] = os.path.getsize(path)
+    print('klubber.json: %d bytes, %d clubs'
+          % (sizes['klubber.json'], len(clubs['klubber'])))
+    print('personer.json: %d bytes, %d persons'
+          % (sizes['personer.json'], len(persons['personer'])))
+    print('unknown discipline names: %r'
+          % dict(sorted(unknown.items(),
+                        key=lambda item: repr(item[0]))))
+
+    # Sanity bounds on the raw file sizes — a runaway artifact must
+    # fail the run loudly instead of landing in the commit.
+    limits = (('klubber.json', 1024 * 1024),
+              ('personer.json', 8 * 1024 * 1024))
+    outside = [(name, sizes[name], limit)
+               for name, limit in limits if sizes[name] >= limit]
+    for name, size, limit in outside:
+        print('error: %s is %d bytes — outside the sanity bound '
+              '(< %d bytes)' % (name, size, limit), file=sys.stderr)
+    if outside:
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

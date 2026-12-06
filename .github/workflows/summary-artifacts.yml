@@ -1,0 +1,43 @@
+# .github/workflows/summary-artifacts.yml
+#
+# Daily club-card summary artifacts: rebuild
+# public/data/sammendrag/{klubber,personer}.json from the felt/bane
+# year files, the mestere sidecars and person-aliases.json, then
+# commit them — the two files are committed artifacts, exactly like
+# the mestere indexes. Runs at 07:30 UTC, after the 07:00 alias
+# census and before the 08:00 parse-details pass.
+name: Summary artifacts
+
+on:
+  schedule:
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  summary-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate summary artifacts
+        # Stdlib-only generator, no pip install.
+        run: python .github/scripts/summary_artifacts.py
+
+      - name: Commit data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/data/sammendrag/
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "data: update summary artifacts"
+            git push
+          fi
