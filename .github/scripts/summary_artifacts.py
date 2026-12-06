@@ -46,18 +46,27 @@ Everything the summary generator builds starts from two ideas:
   rolling 12-month window the w12 stats live in; iter_mestere()
   walks the mestere-*.json sidecars and yields one row per
   individual podium placing and one per team member (the member's
-  personId and club, canonicalized, and the podium's teamId shared
-  by every member row); medal_counts() folds those rows into the
-  gull/sølv/bronse + NM/DM/KM individuelt/lag shape;
-  build_clubs_artifact() / build_persons_artifact() assemble the
-  klubber.json / personer.json payloads (the shapes the club-card
-  markup consumes) from the flat entries, the grouped comps, the
-  plausibility bands and the mestere rows — every row carries a
-  podiumId (the team podium identity on team rows, the
+  personId and club, canonicalized, the podium's teamId shared
+  by every member row, and the file's branch carried along);
+  medal_counts() folds those rows into the gull/sølv/bronse +
+  NM/DM/KM individuelt/lag shape (plus felt/bane when asked — the
+  club level); build_clubs_artifact() / build_persons_artifact()
+  assemble the klubber.json / personer.json payloads (the shapes
+  the club-card markup consumes) from the flat entries, the grouped
+  comps, the plausibility bands, the mestere rows and — clubs only
+  — compute_arrangert()'s arranged-comps counts — every row
+  carries a podiumId (the team podium identity on team rows, the
   person-including podium identity on individual rows), and both
   levels dedupe medals by it: one count per podium per club and per
   person, so a championship listed in both branch files counts once
-  everywhere while tied individual medals still count per shooter.
+  everywhere while tied individual medals still count per shooter;
+  the club level additionally splits medaljer by branch (felt/bane,
+  the branch of a podium's first occurrence — the walk is felt
+  before bane), ranks topp3aktiveTot over all starts since 2021 the
+  way topp3aktive ranks the window's, and lands
+  normalize_club()-looked-up arrangert counts ('w12' inside the
+  window, 'tot' since 2021) on every club entry (zeros when the
+  club arranged nothing — uniform shape).
 
 - Generator CLI: main() runs the whole pipeline over a data dir and
   writes both artifacts to the out dir (default
@@ -453,6 +462,66 @@ def window_bounds(today):
     return start.isoformat(), today.isoformat()
 
 
+def normalize_club(s):
+    """Fold a club name down to bare lowercase letters/digits — a
+    Python port of StandplassStevnerPage.normalizeClub in
+    public/js/stevner-page.js, mirrored EXACTLY (the parity is
+    pinned by a test that regex-extracts the chain from the JS
+    source): None becomes '', the string is lowercased, æ -> ae,
+    ø -> o, å -> a, and everything but a-z0-9 is then stripped."""
+    text = '' if s is None else str(s)
+    text = text.lower()
+    text = text.replace('æ', 'ae').replace('ø', 'o').replace('å', 'a')
+    return re.sub(r'[^a-z0-9]', '', text)
+
+
+def compute_arrangert(data_dir, today):
+    """Comps each club arranged, as {normalize_club name ->
+    {'w12': n, 'tot': n}} — exactly the drilldown's Arrangerte stevner
+    semantics (club-stats-page.js's clubCompIds/organizedComps walk):
+    a comp belongs to a club when normalize_club(comp
+    .organizationName) equals the key, and comps without an
+    organizationName never count.
+
+    The walk is over the year files' competitions, never their rows
+    (mestere-*, utfall-* and birthyears.json are never touched) — a
+    comp with no club-member participants still counts as arrangert.
+    Distinct comp ids are counted once each across BOTH branch year
+    files (comps cross-listed in felt and bane dedupe by id), per
+    club key; w12 counts the comps whose startDate falls inside
+    window_bounds(today), tot all of them (the year files start
+    2021). Keys are normalize_club-processed, so two clubs whose
+    display names fold to the same key share one bucket."""
+    fra, til = window_bounds(today)
+    by_club = {}
+    for branch in ('felt', 'bane'):
+        branch_dir = os.path.join(data_dir, branch)
+        if not os.path.isdir(branch_dir):
+            continue
+        for file_name in sorted(os.listdir(branch_dir)):
+            if not _YEAR_FILE.match(file_name):
+                continue
+            with open(os.path.join(branch_dir, file_name),
+                      encoding='utf-8') as f:
+                data = json.load(f)
+            for comp in data.get('competitions') or []:
+                org = comp.get('organizationName')
+                if not org:
+                    continue
+                club = normalize_club(org)
+                bucket = by_club.setdefault(
+                    club, {'w12': 0, 'tot': 0, 'ids': set()})
+                comp_id = comp.get('id')
+                if comp_id in bucket['ids']:
+                    continue
+                bucket['ids'].add(comp_id)
+                bucket['tot'] += 1
+                if fra <= (comp.get('startDate') or '')[:10] <= til:
+                    bucket['w12'] += 1
+    return {club: {'w12': bucket['w12'], 'tot': bucket['tot']}
+            for club, bucket in by_club.items()}
+
+
 def iter_mestere(data_dir, alias_map):
     """Yield one row per championship-medal placing in
     {data_dir}/{felt,bane}/mestere-*.json (mestere files only — year
@@ -465,20 +534,24 @@ def iter_mestere(data_dir, alias_map):
 
     Each row: {scope 'nm'|'dm'|'km', lag bool, medal
     'Gull'|'Sølv'|'Bronse', personId, name, club, year, teamId,
-    podiumId}. teamId is None on individual rows; on team rows it
-    identifies the podium (compId/section/øvelse/klasse/medal/team
-    name — the podium row's team field, so two distinct teams from
-    the same club tied on one medal stay two podiums) so every
-    member row of one team carries the same identity — deliberately
-    without the branch or year, because the same championship can
-    be listed in both the felt and the bane file and is still one
-    podium (the team name is identical across both listings of
-    every real cross-branch duplicate). podiumId is the row's
-    dedupe identity everywhere: it equals teamId on team rows, and
-    on individual rows it is compId/section/øvelse/klasse/medal/
-    personId (the canonicalized personId included so two shooters
-    genuinely sharing a tied individual medal still count as two; a
-    podium listing duplicated across files collapses to one)."""
+    podiumId, branch 'felt'|'bane'}. teamId is None on individual
+    rows; on team rows it identifies the podium (compId/section/
+    øvelse/klasse/medal/team name — the podium row's team field, so
+    two distinct teams from the same club tied on one medal stay two
+    podiums) so every member row of one team carries the same
+    identity — deliberately without the branch or the year, because
+    the same championship can be listed in both the felt and the
+    bane file and is still one podium (the team name is identical
+    across both listings of every real cross-branch duplicate).
+    podiumId is the row's dedupe identity everywhere: it equals
+    teamId on team rows, and on individual rows it is compId/
+    section/øvelse/klasse/medal/personId (the canonicalized personId
+    included so two shooters genuinely sharing a tied individual
+    medal still count as two; a podium listing duplicated across
+    files collapses to one). branch is the file's branch the row was
+    walked from (felt before bane) — the club-level medal branch
+    split attributes a podium to the branch of its first
+    occurrence."""
     for branch in ('felt', 'bane'):
         branch_dir = os.path.join(data_dir, branch)
         if not os.path.isdir(branch_dir):
@@ -520,6 +593,7 @@ def iter_mestere(data_dir, alias_map):
                                         'year': year,
                                         'teamId': team_id,
                                         'podiumId': team_id,
+                                        'branch': branch,
                                     }
                             else:
                                 person_id = canonical(
@@ -541,6 +615,7 @@ def iter_mestere(data_dir, alias_map):
                                         str(podium.get('medal')),
                                         str(person_id),
                                     )),
+                                    'branch': branch,
                                 }
 
 
@@ -555,16 +630,31 @@ def empty_medals():
     }
 
 
-def medal_counts(rows):
+def medal_counts(rows, branches=False):
     """Fold iter_mestere rows into a fresh empty_medals() dict: each
     row counts once towards its medal colour and once towards its
     scope's individuelt/lag slot (a team row is already expanded to
-    one row per member, so a 3-member team podium counts 3 rows)."""
+    one row per member, so a 3-member team podium counts 3 rows).
+
+    branches=True (the club level) additionally counts the rows per
+    branch into 'felt'/'bane' — the branch of the row itself, which
+    at club level is the first occurrence's branch (the caller
+    dedupes per podium before folding, and the walk is felt before
+    bane, so a championship cross-listed in both files counts as
+    felt — deterministic). Branch counts follow the same
+    known-medal rule as the colour totals, so felt + bane always
+    equals gull + sølv + bronse. The default (the person level)
+    keeps empty_medals()'s exact shape."""
     counts = empty_medals()
+    if branches:
+        counts['felt'] = 0
+        counts['bane'] = 0
     for row in rows:
         medal = _MEDAL_KEYS.get(row['medal'])
         if medal is not None:
             counts[medal] += 1
+            if branches:
+                counts[row['branch']] += 1
         counts[row['scope']]['l' if row['lag'] else 'i'] += 1
     return counts
 
@@ -574,7 +664,8 @@ def _podium(position):
     return position in (1, 2, 3)
 
 
-def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
+def build_clubs_artifact(entries, comps, bands, mestere_rows, today,
+                         arrangert=None):
     """Assemble the klubber.json payload: {'generatedAt', 'vindu',
     'klubber': {club name: entry}}.
 
@@ -583,37 +674,70 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
     build_persons_artifact but are not used: the club counts need no
     validity filter. mestere_rows — iter_mestere output, grouped by
     club. today — a datetime.date; the w12 stats live in
-    window_bounds(today).
+    window_bounds(today). arrangert — compute_arrangert output
+    (normalized club name -> counts); None counts every club as
+    having arranged nothing.
 
     Club entry: {'w12': {'aktive', 'starter', 'topp3'}, 'tot': same,
     'aar': {'<season>': {'felt': n, 'bane': n}}, 'medaljer': <medals
-    shape>, 'topp3aktive': [{'navn', 'starter'}] <= 3}. aktive =
-    distinct personIds with >= 1 entry (in window for w12, ever for
-    tot; rows without a personId never count as aktive); starter =
-    entries; topp3 = positions 1-3; topp3aktive =
-    the club's top w12 shooters by starter count, descending, ties
-    alphabetical (navn from the shooter's latest in-window entry).
+    shape + felt/bane>, 'arrangert': {'w12': n, 'tot': n},
+    'topp3aktive': [{'navn', 'starter'}] <= 3, 'topp3aktiveTot':
+    same shape over tot.starter}. aktive = distinct personIds with
+    >= 1 entry (in window for w12, ever for tot; rows without a
+    personId never count as aktive); starter = entries; topp3 =
+    positions 1-3; topp3aktive = the club's top w12 shooters by
+    starter count, topp3aktiveTot the same ranking over all starts
+    since 2021 — both descending, ties alphabetical (navn from the
+    shooter's latest entry — in-window entries for topp3aktive, any
+    entry for topp3aktiveTot). arrangert = the comps the club
+    arranged (compute_arrangert, looked up by normalize_club(club
+    name) — two display keys sharing a normalized name each claim
+    the same counts; a club that arranged nothing gets zeros).
     Medal counting at club level dedupes by (club, podiumId): one
     count per podium per club, individual and team alike (a 3-member
     team gives each member's person entry the medal once per member
     row, but the club sees the podium once; a mixed-club team counts
     once for every club involved; tied individual medals still count
-    per shooter because podiumId carries the personId). Rows without
-    a club and medal rows without a club never count; a medal-only
-    club still gets an entry, zeroed."""
+    per shooter because podiumId carries the personId) — and every
+    deduped row's branch counts towards medaljer.felt/bane (the
+    first occurrence's branch). Rows without a club and medal rows
+    without a club never count; a medal-only club still gets an
+    entry, zeroed."""
     fra, til = window_bounds(today)
     clubs = {}
     w12_persons = {}   # club -> personId -> {'starter', 'navn', 'date'}
+    tot_persons = {}   # same, over all starts (not just the window)
+    arrangert = arrangert or {}
 
     def stats(club):
         if club not in clubs:
+            medals = empty_medals()
+            # The branch split is uniform: every club entry carries
+            # felt/bane, zeros while the club has no medals.
+            medals['felt'] = 0
+            medals['bane'] = 0
             clubs[club] = {
                 'w12': {'aktive': set(), 'starter': 0, 'topp3': 0},
                 'tot': {'aktive': set(), 'starter': 0, 'topp3': 0},
                 'aar': {},
-                'medaljer': empty_medals(),
+                'medaljer': medals,
             }
         return clubs[club]
+
+    def note_person(persons, entry):
+        """Count one start for the entry's person, keeping the name
+        of the latest occurrence (ties included — the walk's later
+        row wins, matching the w12 variant's behavior)."""
+        person = entry['personId']
+        person_stats = persons.get(person)
+        if person_stats is None:
+            persons[person] = person_stats = {
+                'starter': 0, 'navn': None, 'date': None}
+        person_stats['starter'] += 1
+        if (person_stats['date'] is None
+                or entry['date'] >= person_stats['date']):
+            person_stats['date'] = entry['date']
+            person_stats['navn'] = entry['name']
 
     for entry in entries:
         club = entry['club']
@@ -634,21 +758,14 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
         by_year = club_stats['aar'].setdefault(
             str(entry['season']), {'felt': 0, 'bane': 0})
         by_year[entry['branch']] += 1
+        note_person(tot_persons.setdefault(club, {}), entry)
         if fra <= entry['date'] <= til:
             club_stats['w12']['starter'] += 1
             if person:
                 club_stats['w12']['aktive'].add(person)
             if _podium(position):
                 club_stats['w12']['topp3'] += 1
-            persons = w12_persons.setdefault(club, {})
-            person_stats = persons.get(person)
-            if person_stats is None:
-                persons[person] = person_stats = {
-                    'starter': 0, 'navn': None, 'date': None}
-            person_stats['starter'] += 1
-            if person_stats['date'] is None or entry['date'] >= person_stats['date']:
-                person_stats['date'] = entry['date']
-                person_stats['navn'] = entry['name']
+            note_person(w12_persons.setdefault(club, {}), entry)
 
     medals_by_club = {}
     seen_podiums = set()
@@ -662,19 +779,24 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
             # club's bucket, and so does a podium listing duplicated
             # across files (podiumId carries the personId on
             # individual rows, so tied individual medals still count
-            # per shooter).
+            # per shooter). The surviving row is the walk's first
+            # occurrence — its branch is the one the medal counts
+            # towards.
             key = (club, row['podiumId'])
             if key in seen_podiums:
                 continue
             seen_podiums.add(key)
         medals_by_club.setdefault(club, []).append(row)
     for club, rows in medals_by_club.items():
-        stats(club)['medaljer'] = medal_counts(rows)
+        stats(club)['medaljer'] = medal_counts(rows, branches=True)
 
     result = {}
     for club, club_stats in clubs.items():
         ranked = sorted(
             w12_persons.get(club, {}).values(),
+            key=lambda person: (-person['starter'], person['navn'] or ''))
+        ranked_tot = sorted(
+            tot_persons.get(club, {}).values(),
             key=lambda person: (-person['starter'], person['navn'] or ''))
         result[club] = {
             'w12': {'aktive': len(club_stats['w12']['aktive']),
@@ -685,9 +807,14 @@ def build_clubs_artifact(entries, comps, bands, mestere_rows, today):
                     'topp3': club_stats['tot']['topp3']},
             'aar': club_stats['aar'],
             'medaljer': club_stats['medaljer'],
+            'arrangert': arrangert.get(
+                normalize_club(club), {'w12': 0, 'tot': 0}),
             'topp3aktive': [{'navn': person['navn'],
                              'starter': person['starter']}
                             for person in ranked[:3]],
+            'topp3aktiveTot': [{'navn': person['navn'],
+                                'starter': person['starter']}
+                               for person in ranked_tot[:3]],
         }
     return {
         'generatedAt': today.isoformat(),
@@ -870,7 +997,8 @@ def main(argv=None):
                 unknown.get(entry['discipline'], 0) + 1)
 
     clubs = build_clubs_artifact(entries, comps, bands, mestere_rows,
-                                 today)
+                                 today, compute_arrangert(
+                                     args.data_dir, today))
     persons = build_persons_artifact(entries, comps, bands,
                                       mestere_rows, today)
 
