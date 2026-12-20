@@ -151,5 +151,45 @@ class ChangedCompIds(unittest.TestCase):
             [listed], {}), set())
 
 
+class BaneChangedCompIds(unittest.TestCase):
+    """The listing-diff requeue, ported to bane — same semantics as the
+    felt class above.
+    """
+
+    STORED = {'id': 'c1', 'title': 'Teststevne', 'hasResult': True,
+              'resultFileUrl': None, 'startDate': '2025-01-01'}
+
+    def _changed(self, listed):
+        return scrape_bane.changed_comp_ids(
+            [listed], {self.STORED['id']: self.STORED})
+
+    def test_result_file_url_appearing_requeues(self):
+        listed = dict(self.STORED, resultFileUrl='https://example.com/r.pdf')
+        self.assertEqual(self._changed(listed), {'c1'})
+
+    def test_title_change_requeues(self):
+        listed = dict(self.STORED, title='Teststevne 2025')
+        self.assertEqual(self._changed(listed), {'c1'})
+
+    def test_has_result_flip_requeues(self):
+        listed = dict(self.STORED, hasResult=False)
+        self.assertEqual(self._changed(listed), {'c1'})
+
+    def test_identical_entry_does_not_requeue(self):
+        self.assertEqual(self._changed(dict(self.STORED)), set())
+
+    def test_start_date_only_change_does_not_requeue(self):
+        listed = dict(self.STORED, startDate='2025-02-01')
+        self.assertEqual(self._changed(listed), set())
+
+    def test_stored_copy_from_build_competition_is_not_requeued(self):
+        rec = scrape_bane.build_competition(
+            dict(COMP, hasResult=True), [], {}, {})
+        listed = {'id': 'c1', 'title': 'Teststevne',
+                  'hasResult': True, 'resultFileUrl': None}
+        self.assertEqual(
+            scrape_bane.changed_comp_ids([listed], {'c1': rec}), set())
+
+
 if __name__ == '__main__':
     unittest.main()
