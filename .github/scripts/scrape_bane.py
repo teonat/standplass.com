@@ -225,6 +225,11 @@ def build_competition(comp, all_results, discipline_names, class_names):
             'score': r.get('score'),
             'rankingScore': r.get('rankingScore'),
         })
+    # The API returns resultlists with unstable row order — an untouched
+    # competition re-fetched later can come back reordered — so rows are
+    # stored in a canonical order: an unchanged comp then re-fetches to
+    # byte-identical data and a git diff means a real change.
+    results.sort(key=lambda r: json.dumps(r, sort_keys=True))
     return {
         'id': comp['id'],
         'title': comp.get('title'),
@@ -237,6 +242,7 @@ def build_competition(comp, all_results, discipline_names, class_names):
         'competitionTypeName': comp.get('competitionTypeName'),
         'applicableForClassification': comp.get('applicableForClassification'),
         'status': comp.get('status'),
+        'hasResult': comp.get('hasResult'),
         'deepLink': f'https://app.skyting.no/p/c/{comp["id"]}/details',
         'resultFileUrl': comp.get('resultFileUrl'),
         'results': results,
@@ -248,6 +254,29 @@ def merge_competitions(old_list, new_list):
     by_id = {c['id']: c for c in (old_list or [])}
     by_id.update({c['id']: c for c in new_list})
     return sorted(by_id.values(), key=lambda c: c.get('startDate', ''), reverse=True)
+
+
+# Fields whose change between a stored competition and its live
+# listing entry means the stored copy is stale and the competition
+# should be fetched again even though it was already processed —
+# results attached late, a rename, results added or removed. The
+# listing is fetched on every run anyway, so the diff is free.
+# (Ported from the felt scraper 2026-12-20; requires hasResult to be
+# persisted by build_competition or every processed comp re-queues
+# on every run.)
+MATERIAL_FIELDS = ('title', 'hasResult', 'resultFileUrl')
+
+
+def changed_comp_ids(listed_comps, stored_by_id):
+    """Ids of listed competitions whose stored copy changed materially."""
+    changed = set()
+    for comp in listed_comps:
+        stored = stored_by_id.get(comp['id'])
+        if stored is None:
+            continue  # brand-new comps take the normal unprocessed path
+        if any(comp.get(f) != stored.get(f) for f in MATERIAL_FIELDS):
+            changed.add(comp['id'])
+    return changed
 
 
 def _parse_start(iso):
@@ -309,6 +338,17 @@ def process_year(year, pistol_branch_id, group_ids, discipline_names, class_name
         if requeued:
             processed_ids -= requeued
             print(f'  Rolling window: re-queuing {len(requeued)} recently published competition(s)', flush=True)
+
+    # Listing-diff requeue (ported from the felt scraper): a processed
+    # competition whose listing entry changed materially (results
+    # attached late, a rename, results added or removed) is fetched
+    # again even outside the rolling window.
+    changed_ids = changed_comp_ids(
+        competitions,
+        {c['id']: c for c in file_data.get('competitions', [])}) & processed_ids
+    if changed_ids:
+        print(f'  Listing diff: re-queuing {len(changed_ids)} materially changed competition(s)', flush=True)
+        processed_ids -= changed_ids
 
     # Filter to those with results and not yet processed
     candidates = [
