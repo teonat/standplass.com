@@ -70,6 +70,45 @@ class BuildCompetitionHasResult(unittest.TestCase):
             set())
 
 
+class BuildCompetitionResultOrder(unittest.TestCase):
+    """The API returns resultlists with unstable row order — the same
+    untouched competition re-fetched later can come back reordered,
+    which made daily data commits rewrite unchanged competitions
+    (measured 2026-12-20: 38 felt / 25 bane comps churned in one day,
+    all order-only, zero value changes). build_competition must store
+    rows in a canonical order so an unchanged comp re-fetches to
+    byte-identical data.
+    """
+
+    ROWS = [
+        {'personId': 'p2', 'fullName': 'Skytter B', 'organizationName': 'K2',
+         'disciplineId': 'd1', 'classId': 'k1', 'position': 2, 'score': 50,
+         'rankingScore': 55},
+        {'personId': 'p1', 'fullName': 'Skytter A', 'organizationName': 'K1',
+         'disciplineId': 'd1', 'classId': 'k1', 'position': 1, 'score': 60,
+         'rankingScore': 66},
+        {'personId': 'p3', 'fullName': 'Skytter C', 'organizationName': 'K1',
+         'disciplineId': 'd2', 'classId': None, 'position': None,
+         'score': None, 'rankingScore': None},
+    ]
+
+    MAPPINGS = ({'d1': 'Felt', 'd2': 'Grov'}, {'k1': 'A'})
+
+    def test_felt_result_order_is_canonical(self):
+        a = scrape_stevneresultater.build_competition(
+            COMP, list(self.ROWS), *self.MAPPINGS)
+        b = scrape_stevneresultater.build_competition(
+            COMP, list(reversed(self.ROWS)), *self.MAPPINGS)
+        self.assertEqual(a, b)
+
+    def test_bane_result_order_is_canonical(self):
+        a = scrape_bane.build_competition(
+            COMP, list(self.ROWS), *self.MAPPINGS)
+        b = scrape_bane.build_competition(
+            COMP, list(reversed(self.ROWS)), *self.MAPPINGS)
+        self.assertEqual(a, b)
+
+
 class ChangedCompIds(unittest.TestCase):
     """The listing-diff requeue: a processed competition is re-fetched
     when its live listing entry changed materially — results attached

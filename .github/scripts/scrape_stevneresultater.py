@@ -245,6 +245,11 @@ def build_competition(comp, all_results, discipline_names, class_names):
             'score': r.get('score'),
             'rankingScore': r.get('rankingScore'),
         })
+    # The API returns resultlists with unstable row order — an untouched
+    # competition re-fetched later can come back reordered — so rows are
+    # stored in a canonical order: an unchanged comp then re-fetches to
+    # byte-identical data and a git diff means a real change.
+    results.sort(key=lambda r: json.dumps(r, sort_keys=True))
     return {
         'id': comp['id'],
         'title': comp.get('title'),
