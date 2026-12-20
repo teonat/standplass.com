@@ -39,6 +39,37 @@ class BuildCompetitionRegion(unittest.TestCase):
         self.assertIsNone(rec['regionOrganizationId'])
 
 
+class BuildCompetitionHasResult(unittest.TestCase):
+    """build_competition must persist hasResult: the listing-diff
+    requeue compares it against the stored copy, and a field that is
+    compared but never stored flags every processed competition as
+    materially changed on every run (the felt re-queue-everything bug,
+    found 2026-12-20 — the stored fixture below matching what
+    build_competition actually writes is the pin that was missing).
+    """
+
+    def test_felt_stores_has_result(self):
+        rec = scrape_stevneresultater.build_competition(
+            dict(COMP, hasResult=True), [], {}, {})
+        self.assertIs(rec.get('hasResult'), True)
+
+    def test_bane_stores_has_result(self):
+        rec = scrape_bane.build_competition(
+            dict(COMP, hasResult=True), [], {}, {})
+        self.assertIs(rec.get('hasResult'), True)
+
+    def test_felt_stored_copy_not_requeued_against_its_own_listing(self):
+        # A stored comp straight from build_competition, re-listed with
+        # identical material fields, must NOT be re-queued.
+        rec = scrape_stevneresultater.build_competition(
+            dict(COMP, hasResult=True), [], {}, {})
+        listed = {'id': 'c1', 'title': 'Teststevne',
+                  'hasResult': True, 'resultFileUrl': None}
+        self.assertEqual(
+            scrape_stevneresultater.changed_comp_ids([listed], {'c1': rec}),
+            set())
+
+
 class ChangedCompIds(unittest.TestCase):
     """The listing-diff requeue: a processed competition is re-fetched
     when its live listing entry changed materially — results attached

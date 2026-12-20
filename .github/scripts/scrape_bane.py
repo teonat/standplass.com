@@ -237,6 +237,7 @@ def build_competition(comp, all_results, discipline_names, class_names):
         'competitionTypeName': comp.get('competitionTypeName'),
         'applicableForClassification': comp.get('applicableForClassification'),
         'status': comp.get('status'),
+        'hasResult': comp.get('hasResult'),
         'deepLink': f'https://app.skyting.no/p/c/{comp["id"]}/details',
         'resultFileUrl': comp.get('resultFileUrl'),
         'results': results,
